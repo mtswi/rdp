@@ -249,7 +249,7 @@ function openLampiranSkKejuaraanTab(autoPrint = false) {
 
       <!-- HEADER LAMPIRAN SK -->
       <div class="text-xs mb-3 leading-relaxed border border-slate-400 rounded p-2.5 bg-slate-50/70">
-        <div class="font-bold uppercase">LAMPIRAN SURAT KEPUTUSAN PIMPINAN / KEPALA ${escapeHtml(m.nama)}</div>
+        <div class="font-bold uppercase">LAMPIRAN SURAT KEPUTUSAN KEPALA MADRASAH ${escapeHtml(m.nama)}</div>
         <table class="text-xs mt-1">
           <tr><td class="pr-3 font-semibold w-24">Nomor SK</td><td class="pr-2">:</td><td class="font-mono font-bold">${escapeHtml(nomorSk)}</td></tr>
           <tr><td class="pr-3 font-semibold">Tanggal</td><td class="pr-2">:</td><td>${escapeHtml(tglIndo)}</td></tr>
@@ -285,7 +285,7 @@ function openLampiranSkKejuaraanTab(autoPrint = false) {
         <div class="w-64 text-left leading-snug">
           <div>Ditetapkan di : Kebarongan</div>
           <div>Pada Tanggal : ${escapeHtml(tglIndo)}</div>
-          <div class="font-bold mt-1">Kepala / Pimpinan,</div>
+          <div class="font-bold mt-1">Kepala Madrasah,</div>
           <div class="h-14"></div>
           <div class="font-bold underline">${escapeHtml(m.kepala)}</div>
         </div>

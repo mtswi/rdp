@@ -6,10 +6,11 @@ Web application for pesantren student/teacher records, score entry, period locki
 
 - **Production (Cloudflare Workers + D1 + Static Assets):**
   - Entry point: `worker.js`
-  - Static frontend & vendor bundles: `public/` (`public/rdp_pesantren.html`, `public/vendor/`, `public/assets/`)
-  - Database: Cloudflare D1 (`rdp-db`, configured in `wrangler.jsonc`)
+  - Shared validators & security headers: `shared/validation.js`
+  - Static frontend & vendor bundles: `public/` (`public/rdp_pesantren.html`, `public/assets/app.css`, `public/assets/tailwind.min.css`, `public/js/*.js`, `public/vendor/`)
+  - Database: Cloudflare D1 (`rdp-db`, configured in `wrangler.jsonc`; reference schema in `migrations/`)
 - **Local Fallback (Node.js + SQLite):**
-  - HTTP server: `server.js` (serves `rdp_pesantren.html` and local assets)
+  - HTTP server: `server.js` (serves `public/rdp_pesantren.html` and static assets)
   - SQLite layer: `db.js` (`node:sqlite` `DatabaseSync`, default `rdp.db`)
 
 ## Local Development
@@ -23,6 +24,14 @@ npm start
 
 By default the local server listens on `http://localhost:3000`.
 
+### Build, Syntax Checks & Tests
+
+```powershell
+npm run build:css   # Recompile public/assets/tailwind.min.css from public HTML + JS
+npm run check       # Syntax-check all JS, validate wrangler.jsonc, verify asset links/versions
+npm test            # Run check + unit tests (tests/validation.test.js)
+```
+
 ### Environment Variables (`server.js` / `db.js`)
 
 | Variable | Default | Description |
@@ -34,20 +43,22 @@ By default the local server listens on `http://localhost:3000`.
 
 ## Cloudflare Workers Deployment
 
-`rdp_pesantren.html` (root, used by `server.js`) and `public/rdp_pesantren.html` (served by Workers Assets) must be kept identical before deploying:
+`server.js` and Workers Static Assets both serve from `public/rdp_pesantren.html`:
 
 ```powershell
-Copy-Item .\rdp_pesantren.html .\public\rdp_pesantren.html -Force
+npm run build:css
+npm test
 npx wrangler deploy --dry-run
 npx wrangler deploy
 ```
 
-## Monitoring & Health Check
+## Security, Monitoring & Edge Rate Limiting
 
-- **Health endpoint:** `GET /api/health`
-  - Executes `SELECT 1 AS ok` against D1/SQLite and returns HTTP `200` (`{ "ok": true, "db": "ok", "timestamp": "..." }`), or HTTP `503` (`{ "ok": false, "db": "error" }`) on database error.
-- **Public branding endpoint:** `GET /api/public/branding`
-- **Cloudflare Observability:** Enabled in `wrangler.jsonc` (`"observability": { "enabled": true }`).
+- **Security headers:** `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`, plus `Strict-Transport-Security` on HTTPS (`worker.js`).
+- **Health endpoint:** `GET /api/health` checks D1/SQLite connectivity (`200` / `503`).
+- **Public branding endpoint:** `GET /api/public/branding` (`Cache-Control: no-store`, returns pesantren branding + `adminWhatsapp` linked to login **Hubungi Operator**).
+- **Cloudflare Observability:** Logs and Traces enabled in `wrangler.jsonc` (`observability.enabled` + `observability.traces.enabled`); activity logs run non-blocking via `ctx.waitUntil`.
+- **Edge Brute-Force Protection (Recommended):** In addition to the Worker's per-isolate rate limiter, add a Cloudflare Dashboard WAF Rate Limiting rule on `POST /api/login` and `PUT /api/me/password` for global edge enforcement.
 
 ## Database Backup, Restore & Emergency Rollback
 
@@ -55,7 +66,7 @@ npx wrangler deploy
 ```powershell
 npx wrangler d1 export rdp-db --remote --output=backup_d1.sql
 ```
-Admin users can also download a D1-compatible SQL dump directly in the app (**Backup Restore** → `GET /api/backup/db`).
+Admin users can also download a D1-compatible SQL dump or SQLite snapshot directly in the app (**Admin → Backup Database** → `GET /api/backup/db`).
 
 ### Restore D1 from SQL dump
 ```powershell
@@ -63,14 +74,14 @@ npx wrangler d1 execute rdp-db --remote --yes --file=backup_d1.sql
 ```
 
 ### Emergency Worker Rollback
-List recent deployments/versions and revert instantly (< 1 minute) if a release introduces a regression:
 ```powershell
 npx wrangler deployments list
 npx wrangler rollback <VERSION_ID>
 ```
 
-## Initial Default Passwords
+## Admin & Default Passwords
 
+- Configure the operator WhatsApp number under **Admin → Informasi Admin** so **Hubungi Operator** on the login page opens `https://wa.me/...`.
 - Bulk-imported **students** without an existing user account receive username = `NISN` (or `NIS` fallback) and initial password `mtswihebat`.
 - Bulk-imported **teachers** with an empty password or `guru123` receive username = `NUPTK` and initial password `guru123`.
-- Users should change default passwords immediately after first login via **Ganti Password** (`PUT /api/me/password`).
+- Logins using default passwords receive `mustChangePassword: true` and are prompted to update via **Ganti Password** (`PUT /api/me/password`).

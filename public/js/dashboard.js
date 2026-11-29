@@ -344,7 +344,6 @@ function updateLoginBranding(p) {
 }
 
 async function loadPublicBranding() {
-  if (location.protocol === 'file:') { updateLoginBranding(state.pesantren); return; }
   try {
     const res = await fetch('/api/public/branding');
     if (res.ok) updateLoginBranding(await res.json());

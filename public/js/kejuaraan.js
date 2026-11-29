@@ -184,21 +184,10 @@ function openLampiranSkKejuaraanTab(autoPrint = false) {
     </table>
   `;
 
-  const baseOrigin = location.protocol !== 'file:' ? location.origin : '';
-  const twTag = baseOrigin
-    ? `<link rel="stylesheet" href="${baseOrigin}/assets/tailwind.min.css?v=1" onerror="var s=document.createElement('script');s.src='${baseOrigin}/vendor/tailwindcss.min.js';document.head.appendChild(s);" />`
-    : `<script src="https://cdn.tailwindcss.com"><\/script>`;
-
   const docHtml = `<!DOCTYPE html>
 <html lang="id">
 <head>
-  <meta charset="UTF-8" />
-  ${baseOrigin ? `<base href="${baseOrigin}/" />` : ''}
-  <title>Lampiran_SK_Kejuaraan_${escapeHtml(m.tahun.replace('/', '_'))}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Noto+Naskh+Arabic:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  ${twTag}
+  ${buildPrintHeadHtml(`Lampiran_SK_Kejuaraan_${m.tahun.replace('/', '_')}`)}
   <style>
     @page {
       size: A4 portrait;

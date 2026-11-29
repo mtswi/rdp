@@ -671,21 +671,11 @@ async function handleStudentUpload(e) {
       showToast(`Mengupload ${imported.length} santri ke Kelas ${kelas}...`);
       const res = await apiCall('POST', '/api/students', { tahun: state.pesantren.tahun, semester: state.pesantren.semester, students: imported });
       if (!res || !res.ok) return;
-      if (location.protocol === 'file:') {
-        for (const stObj of imported) {
-          const existing = stObj.nisn ? state.students.find(x => x.nisn === stObj.nisn) : null;
-          if (existing) Object.assign(existing, { ...stObj, id: existing.id, scores: existing.scores });
-          else state.students.push({ ...stObj, id: Date.now() + Math.floor(Math.random() * 10000), scores: {} });
-        }
-        renderPage();
-        showToast(`${imported.length} santri berhasil diupload ke Kelas ${kelas}!`);
-      } else {
-        await refreshStateFromServer(true);
-        await loadUsersList();
-        const addedCount = Number(res.added ?? imported.length);
-        const updatedCount = Number(res.updated ?? 0);
-        showToast(`Upload Kelas ${kelas} selesai: ${addedCount} santri baru, ${updatedCount} santri diperbarui`);
-      }
+      await refreshStateFromServer(true);
+      await loadUsersList();
+      const addedCount = Number(res.added ?? imported.length);
+      const updatedCount = Number(res.updated ?? 0);
+      showToast(`Upload Kelas ${kelas} selesai: ${addedCount} santri baru, ${updatedCount} santri diperbarui`);
     } catch (err) {
       console.error('Upload santri gagal:', err);
       showToast('Gagal membaca file Excel santri. Pastikan format file .xlsx/.xls/.csv valid.');

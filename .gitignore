@@ -1,5 +1,7 @@
 node_modules/
 rdp.db*
+rdp_*.db*
+rdp.sql
 .env
 *.log
 _tmp_*

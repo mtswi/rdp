@@ -6,58 +6,40 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
 const { db, DB_PATH, getFullState, carryOverEnrollmentsToGenap, buildDefaultPredikatConfig, parseAndValidatePredikatConfig, hashPassword, hashPasswordAsync, verifyPassword, verifyPasswordAsync, runInTransaction } = require('./db');
+const {
+  SESSION_TTL_MS,
+  SESSION_TTL_SEC,
+  STATIC_ASSET_CACHE: STATIC_CACHE_CONTROL,
+  SECURITY_HEADERS,
+  formatWibTimestamp,
+  roleToActivityLevel,
+  isValidImageDataUrl,
+  parseBoundedInt,
+  parseBoundedNumber,
+  isValidNuptk,
+  isValidNisn,
+  normalizeWhatsAppNumber,
+  parseScoreValue,
+  parseAttendanceCount,
+  isDefaultImportPassword
+} = require('./shared/validation');
 
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT) || 3000;
 const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
-const HTML_PATH = path.join(__dirname, 'rdp_pesantren.html');
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 hari
-const SESSION_TTL_SEC = 7 * 24 * 60 * 60;
+const HTML_PATH = path.join(__dirname, 'public', 'rdp_pesantren.html');
 const DUMMY_PASSWORD_HASH = '0123456789abcdef0123456789abcdef:d3dc5eeb9e895ff7ca3282b2dc77eb56637757bf098ca429f2ef6f2e05d8247cfb3032628b557a0a39a692774c1ff83203a498ebdaa802ea33828ca43b58a4f7';
 
-// Cache aset vendor statis di memori agar tidak membaca disk berulang kali
+// Cache aset statis di memori dengan validasi mtime agar edit lokal langsung terbaca
 const vendorCache = new Map();
 function getCachedVendorFile(key, filePath) {
-  if (!vendorCache.has(key)) {
-    if (!fs.existsSync(filePath)) return null;
-    vendorCache.set(key, fs.readFileSync(filePath));
+  if (!fs.existsSync(filePath)) return null;
+  const st = fs.statSync(filePath);
+  const cached = vendorCache.get(key);
+  if (!cached || cached.mtimeMs !== st.mtimeMs) {
+    vendorCache.set(key, { mtimeMs: st.mtimeMs, buf: fs.readFileSync(filePath) });
   }
-  return vendorCache.get(key);
-}
-
-const SECURITY_HEADERS = {
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'same-origin',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.sheetjs.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
-};
-
-const WIB_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-function formatWibTimestamp(date = new Date()) {
-  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1000);
-  const dd = String(wib.getUTCDate()).padStart(2, '0');
-  const mmm = WIB_MONTHS[wib.getUTCMonth()] || 'Jan';
-  const yyyy = wib.getUTCFullYear();
-  const hh = String(wib.getUTCHours()).padStart(2, '0');
-  const mi = String(wib.getUTCMinutes()).padStart(2, '0');
-  return `${dd} ${mmm} ${yyyy}, ${hh}:${mi} WIB`;
-}
-
-function roleToActivityLevel(role) {
-  if (role === 'admin') return 'Admin';
-  if (role === 'siswa') return 'Siswa';
-  return 'Guru';
-}
-
-function normalizeWhatsAppNumber(raw) {
-  let s = String(raw ?? '').trim().replace(/[^\d+]/g, '');
-  if (!s) return '';
-  if (s.startsWith('+')) s = s.slice(1);
-  s = s.replace(/\D/g, '');
-  if (!s) return '';
-  if (s.startsWith('0')) s = '62' + s.slice(1);
-  return s;
+  return vendorCache.get(key).buf;
 }
 
 function logActivity(userLike, activityText) {
@@ -175,59 +157,6 @@ function isHttpsRequest(req) {
 function buildSessionCookie(req, token, maxAgeSec) {
   const secure = isHttpsRequest(req) ? '; Secure' : '';
   return `rdp_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
-}
-
-function isValidImageDataUrl(val) {
-  return typeof val === 'string' && val.length <= 750 * 1024 &&
-    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+=*$/i.test(val);
-}
-
-function parseBoundedInt(raw, min, max) {
-  if (raw === null || raw === undefined || typeof raw === 'boolean' || typeof raw === 'object') return null;
-  const s = String(raw).trim();
-  if (!s) return null;
-  const n = Number(s);
-  if (!Number.isFinite(n)) return null;
-  const r = Math.round(n);
-  if (r < min || r > max) return null;
-  return r;
-}
-
-function parseBoundedNumber(raw, min, max) {
-  if (raw === null || raw === undefined || typeof raw === 'boolean' || typeof raw === 'object') return null;
-  const s = String(raw).trim();
-  if (!s) return null;
-  const n = Number(s);
-  if (!Number.isFinite(n) || n < min || n > max) return null;
-  return n;
-}
-
-function isValidNuptk(val) {
-  const s = String(val || '').trim();
-  return /^\d{6,30}$/.test(s) && !/^0+$/.test(s);
-}
-
-function isValidNisn(val) {
-  const s = String(val || '').trim();
-  return s.length >= 4 && s.length <= 30 && s !== '-' && !/^0+$/.test(s) && /^[A-Za-z0-9._-]+$/.test(s);
-}
-
-function parseScoreValue(raw) {
-  if (raw === null || raw === undefined || raw === '') return { empty: true };
-  if (typeof raw === 'boolean' || typeof raw === 'object') return { invalid: true };
-  if (typeof raw === 'string' && raw.trim() === '') return { empty: true };
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return { invalid: true };
-  return { value: Math.min(100, Math.max(0, Math.round(n))) };
-}
-
-function parseAttendanceCount(raw) {
-  if (raw === null || raw === undefined) return null;
-  const s = String(raw).trim();
-  if (!s) return null;
-  const n = Number(s);
-  if (!Number.isFinite(n)) return null;
-  return Math.max(0, Math.round(n));
 }
 
 function normalizeHostHeader(hostStr, isHttps) {
@@ -502,8 +431,6 @@ function buildScopedStateForUser(user, opts = {}) {
   }
   return full;
 }
-
-const STATIC_CACHE_CONTROL = 'public, max-age=604800, stale-while-revalidate=86400';
 
 function sendCompressed(req, res, status, headers, bodyBufOrStr) {
   const buf = Buffer.isBuffer(bodyBufOrStr) ? bodyBufOrStr : Buffer.from(String(bodyBufOrStr ?? ''), 'utf8');
@@ -803,8 +730,9 @@ const server = http.createServer(async (req, res) => {
         teacherId: userRow.teacherId,
         studentId: userRow.studentId
       };
+      const mustChangePassword = isDefaultImportPassword(pw);
       logActivity(user, 'Login ke aplikasi RDP');
-      return sendJson(res, 200, { ok: true, user }, {
+      return sendJson(res, 200, { ok: true, user, mustChangePassword }, {
         'Set-Cookie': buildSessionCookie(req, token, SESSION_TTL_SEC)
       });
     }

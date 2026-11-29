@@ -72,10 +72,6 @@ function renderStatusNilaiKelas() {
 }
 
 async function downloadDatabaseBackup() {
-  if (location.protocol === 'file:') {
-    showToast('Fitur backup database memerlukan server aktif');
-    return;
-  }
   showToast('Menyiapkan backup database...');
   try {
     const res = await fetch('/api/backup/db');
@@ -707,11 +703,6 @@ async function submitChangeOwnPassword(e) {
     return;
   }
 
-  if (location.protocol === 'file:') {
-    showMsg('Mode offline: jalankan server untuk menyimpan password baru.', false);
-    return;
-  }
-
   try {
     const res = await fetch('/api/me/password', {
       method: 'PUT',
@@ -978,12 +969,6 @@ function renderLoadingSkeleton() {
 }
 
 async function initApp() {
-  if (location.protocol === 'file:') {
-    renderModeButtons();
-    renderSidebar();
-    renderPage();
-    return;
-  }
   renderLoadingSkeleton();
   const boot = await apiCall('GET', '/api/bootstrap');
   if (boot && boot.authenticated && boot.user && boot.state) {

@@ -297,24 +297,14 @@ function ensureXlsxLoaded() {
       s.onerror = onFail;
       document.head.appendChild(s);
     };
-    const primary = location.protocol !== 'file:'
-      ? '/vendor/xlsx.full.min.js'
-      : 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
-    loadScript(primary, () => {
-      if (primary.startsWith('/')) {
-        loadScript('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', () => finish(false));
-      } else {
-        finish(false);
-      }
+    loadScript('/vendor/xlsx.full.min.js', () => {
+      loadScript('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', () => finish(false));
     });
   });
   return _xlsxLoadPromise;
 }
 
 async function apiCall(method, url, body, opts = {}) {
-  if (location.protocol === 'file:') {
-    return method === 'GET' ? null : { ok: true, offline: true };
-  }
   const silent = !!opts.silent;
   try {
     const res = await fetch(url, {
@@ -371,6 +361,22 @@ function getMissingScoresForStudent(student) {
 }
 
 // ===================== HELPERS =====================
+const RDP_ASSET_VERSION = '4.0.3';
+
+function buildPrintHeadHtml(titleText) {
+  const baseOrigin = location.origin || '';
+  const twTag = baseOrigin
+    ? `<link rel="stylesheet" href="${baseOrigin}/assets/tailwind.min.css?v=${RDP_ASSET_VERSION}" onerror="var s=document.createElement('script');s.src='${baseOrigin}/vendor/tailwindcss.min.js';document.head.appendChild(s);" />`
+    : `<script src="https://cdn.tailwindcss.com"><\/script>`;
+  return `<meta charset="UTF-8" />
+  ${baseOrigin ? `<base href="${baseOrigin}/" />` : ''}
+  <title>${escapeHtml(titleText)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Noto+Naskh+Arabic:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  ${twTag}`;
+}
+
 function escapeHtml(val) {
   return String(val ?? '')
     .replace(/&/g, '&amp;')
@@ -878,16 +884,6 @@ async function submitLogin(e) {
   const submitBtn = document.getElementById('login-submit-btn');
   errEl.classList.add('hidden');
 
-  if (location.protocol === 'file:') {
-    const role = username === 'admin' ? 'admin' : (username === 'siswa' ? 'siswa' : 'guru');
-    const mockUser = { id: 1, username, role, displayName: username, teacherId: role === 'guru' ? 'ahsin' : null, studentId: role === 'siswa' ? 1 : null };
-    applyAuthRole(mockUser);
-    closeLogin();
-    renderModeButtons(); renderSidebar(); renderPage();
-    showToast(`Login offline sebagai ${role}`);
-    return;
-  }
-
   setButtonBusy(submitBtn, true, 'Memproses...');
   try {
     const res = await fetch('/api/login', {
@@ -910,7 +906,11 @@ async function submitLogin(e) {
       return;
     }
     closeLogin();
-    showToast(`Selamat datang, ${data.user.displayName}`);
+    if (data.mustChangePassword) {
+      showToast('Anda masih menggunakan password bawaan. Segera ubah melalui menu Ganti Password.', 'info');
+    } else {
+      showToast(`Selamat datang, ${data.user.displayName}`);
+    }
   } catch (err) {
     errEl.textContent = 'Gagal terhubung ke server';
     errEl.classList.remove('hidden');

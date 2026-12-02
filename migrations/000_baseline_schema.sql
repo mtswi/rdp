@@ -150,7 +150,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL UNIQUE,
   passwordHash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin', 'guru', 'siswa')),
+  role TEXT NOT NULL CHECK (role IN ('admin', 'guru', 'siswa', 'viewer')),
   displayName TEXT NOT NULL,
   teacherId TEXT,
   studentId INTEGER

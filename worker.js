@@ -8,6 +8,7 @@ const {
   SECURITY_HEADERS,
   formatWibTimestamp,
   roleToActivityLevel,
+  isValidUserRole,
   isValidImageDataUrl,
   parseBoundedInt,
   parseBoundedNumber,
@@ -259,7 +260,10 @@ async function requireRole(request, env, allowedRoles) {
     return { error: jsonResponse(401, { error: 'Silahkan login terlebih dahulu' }) };
   }
   if (allowedRoles && !allowedRoles.includes(user.role)) {
-    return { error: jsonResponse(403, { error: 'Akses ditolak untuk peran ini' }) };
+    const msg = user.role === 'viewer'
+      ? 'Mode Viewer (Hanya Lihat): akses hanya lihat, tidak diizinkan untuk aksi ini.'
+      : 'Akses ditolak untuk peran ini';
+    return { error: jsonResponse(403, { error: msg }) };
   }
   return { user };
 }
@@ -781,6 +785,12 @@ async function handleRequest(request, env, ctx) {
       if (!validateOrigin(request, url)) {
         return jsonResponse(403, { error: 'Permintaan lintas origin tidak diizinkan' });
       }
+      if (pathname !== '/api/login' && pathname !== '/api/logout') {
+        const sessionUser = await getSessionUser(request, env);
+        if (sessionUser && sessionUser.role === 'viewer') {
+          return jsonResponse(403, { error: 'Mode Viewer (Hanya Lihat): akun ini tidak memiliki izin untuk mengubah data di database.' });
+        }
+      }
     }
 
     // Static frontend & vendor assets via Workers Static Assets
@@ -902,8 +912,10 @@ async function handleRequest(request, env, ctx) {
           teacherId: userRow.teacherId,
           studentId: userRow.studentId
         };
-        const mustChangePassword = isDefaultImportPassword(pw);
-        scheduleActivityLog(ctx, env.DB, user, 'Login ke aplikasi RDP');
+        const mustChangePassword = userRow.role !== 'viewer' && isDefaultImportPassword(pw);
+        if (user.role !== 'viewer') {
+          scheduleActivityLog(ctx, env.DB, user, 'Login ke aplikasi RDP');
+        }
         return jsonResponse(200, { ok: true, user, mustChangePassword }, {
           'Set-Cookie': buildSessionCookie(request, token, SESSION_TTL_SEC)
         });
@@ -927,7 +939,7 @@ async function handleRequest(request, env, ctx) {
       // Single-RTT app bootstrap (returns branding if unauthenticated, or user + scoped state if authenticated)
       if (method === 'GET' && pathname === '/api/bootstrap') {
         const user = await getSessionUser(request, env);
-        if (user && ['admin', 'guru', 'siswa'].includes(user.role)) {
+        if (user && ['admin', 'guru', 'siswa', 'viewer'].includes(user.role)) {
           const state = await buildScopedStateForUser(env, user, { omitMedia: false });
           return jsonResponse(200, { authenticated: true, user, state });
         }
@@ -968,9 +980,9 @@ async function handleRequest(request, env, ctx) {
         });
       }
 
-      // Users management (Admin only)
+      // Users management (Admin full access, Viewer read-only list without passwordHash)
       if (method === 'GET' && pathname === '/api/users') {
-        const { error } = await requireRole(request, env, ['admin']);
+        const { error } = await requireRole(request, env, ['admin', 'viewer']);
         if (error) return error;
         const res = await env.DB.prepare('SELECT id, username, role, displayName, teacherId, studentId FROM users ORDER BY id ASC').all();
         return jsonResponse(200, { users: res.results || [] });
@@ -989,7 +1001,7 @@ async function handleRequest(request, env, ctx) {
         if (cleanPassword.trim().length < 6 || cleanPassword.length > 256) {
           return jsonResponse(400, { error: 'Password minimal 6 karakter' });
         }
-        if (!['admin', 'guru', 'siswa'].includes(role)) {
+        if (!isValidUserRole(role)) {
           return jsonResponse(400, { error: 'Role tidak valid' });
         }
         let linkedTeacherId = null;
@@ -1070,7 +1082,7 @@ async function handleRequest(request, env, ctx) {
 
       // Full state hydration (scoped by role)
       if (method === 'GET' && pathname === '/api/state') {
-        const { user, error } = await requireRole(request, env, ['admin', 'guru', 'siswa']);
+        const { user, error } = await requireRole(request, env, ['admin', 'guru', 'siswa', 'viewer']);
         if (error) return error;
         const omitMedia = url.searchParams.get('omitMedia') === '1';
         const state = await buildScopedStateForUser(env, user, { omitMedia });

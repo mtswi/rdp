@@ -208,7 +208,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
     passwordHash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('admin', 'guru', 'siswa')),
+    role TEXT NOT NULL CHECK (role IN ('admin', 'guru', 'siswa', 'viewer')),
     displayName TEXT NOT NULL,
     teacherId TEXT,
     studentId INTEGER
@@ -243,6 +243,33 @@ for (const colDef of [
 }
 try { db.exec('ALTER TABLE teachers ADD COLUMN active INTEGER NOT NULL DEFAULT 1;'); } catch (_) {}
 try { db.exec('ALTER TABLE subjects ADD COLUMN active INTEGER NOT NULL DEFAULT 1;'); } catch (_) {}
+
+function ensureUsersRoleCheckIncludesViewer() {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+  if (row && row.sql && !row.sql.includes("'viewer'")) {
+    runInTransaction(() => {
+      db.exec(`
+        DROP TABLE IF EXISTS users_new;
+        CREATE TABLE users_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          username TEXT NOT NULL UNIQUE,
+          passwordHash TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('admin', 'guru', 'siswa', 'viewer')),
+          displayName TEXT NOT NULL,
+          teacherId TEXT,
+          studentId INTEGER
+        );
+        INSERT INTO users_new (id, username, passwordHash, role, displayName, teacherId, studentId)
+        SELECT id, username, passwordHash, role, displayName, teacherId, studentId FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+        CREATE INDEX IF NOT EXISTS idx_users_teacher ON users(teacherId);
+        CREATE INDEX IF NOT EXISTS idx_users_student ON users(studentId);
+      `);
+    });
+  }
+}
+ensureUsersRoleCheckIncludesViewer();
 
 function ensureIndexes() {
   // Deduplikasi assignment sebelum membuat unique index agar DB lama aman

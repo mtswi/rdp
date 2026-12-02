@@ -64,6 +64,7 @@ function getAcademicYearOptions(extraYears = []) {
 }
 
 async function addCustomAcademicYear() {
+  if (guardViewerWrite()) return;
   const existing = getAcademicYearOptions();
   const last = existing[existing.length - 1] || `${ACADEMIC_YEAR_CONFIG.minLastStartYear}/${ACADEMIC_YEAR_CONFIG.minLastStartYear + 1}`;
   const nextStart = Number(last.slice(0, 4)) + 1;
@@ -268,6 +269,8 @@ function clearClientSessionData(clearDrafts = false) {
   if (ts) ts.innerHTML = '';
   const badge = document.getElementById('auth-user-badge');
   if (badge) badge.innerHTML = '';
+  const viewerBanner = document.getElementById('viewer-readonly-banner');
+  if (viewerBanner) viewerBanner.classList.add('hidden');
   if (clearDrafts) {
     try {
       const toRemove = [];
@@ -306,6 +309,11 @@ function ensureXlsxLoaded() {
 
 async function apiCall(method, url, body, opts = {}) {
   const silent = !!opts.silent;
+  const upperMethod = String(method || 'GET').toUpperCase();
+  if (isViewerRole() && upperMethod !== 'GET' && url !== '/api/login' && url !== '/api/logout') {
+    if (!silent) showToast('Mode Viewer (Hanya Lihat): perubahan tidak disimpan ke database.', 'warning');
+    return null;
+  }
   try {
     const res = await fetch(url, {
       method,
@@ -361,7 +369,7 @@ function getMissingScoresForStudent(student) {
 }
 
 // ===================== HELPERS =====================
-const RDP_ASSET_VERSION = '4.0.4';
+const RDP_ASSET_VERSION = '4.0.5';
 
 function buildPrintHeadHtml(titleText) {
   const baseOrigin = location.origin || '';
@@ -929,14 +937,42 @@ async function logoutUser() {
   showToast('Anda telah keluar');
 }
 
+function isViewerRole() {
+  return Boolean(state.authUser && state.authUser.role === 'viewer');
+}
+
+function hasAdminView() {
+  return Boolean(state.authUser && (state.authUser.role === 'admin' || state.authUser.role === 'viewer'));
+}
+
+function canWriteAdmin() {
+  return Boolean(state.authUser && state.authUser.role === 'admin');
+}
+
+function guardViewerWrite() {
+  if (!isViewerRole()) return false;
+  showToast('Mode Viewer (Hanya Lihat): perubahan tidak disimpan ke database.', 'warning');
+  return true;
+}
+
 function applyAuthRole(user) {
   state.authUser = user;
   const badge = document.getElementById('auth-user-badge');
   if (badge) {
-    const roleLabel = user.role === 'admin' ? 'Admin' : (user.role === 'guru' ? 'Guru' : 'Siswa');
-    badge.innerHTML = `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] uppercase">${roleLabel}</span><span class="truncate max-w-[140px]">${escapeHtml(user.displayName)}</span>`;
+    const badgeStyles = {
+      admin: { label: 'Admin', cls: 'bg-emerald-100 text-emerald-800' },
+      viewer: { label: 'Viewer', cls: 'bg-sky-100 text-sky-800 border border-sky-200' },
+      guru: { label: 'Guru', cls: 'bg-emerald-100 text-emerald-800' },
+      siswa: { label: 'Siswa', cls: 'bg-amber-100 text-amber-800' }
+    };
+    const cfg = badgeStyles[user.role] || { label: user.role || 'User', cls: 'bg-slate-100 text-slate-700' };
+    badge.innerHTML = `<span class="px-1.5 py-0.5 rounded ${cfg.cls} text-[10px] uppercase">${escapeHtml(cfg.label)}</span><span class="truncate max-w-[140px]">${escapeHtml(user.displayName)}</span>`;
   }
-  if (user.role === 'admin') {
+  const viewerBanner = document.getElementById('viewer-readonly-banner');
+  if (viewerBanner) {
+    viewerBanner.classList.toggle('hidden', user.role !== 'viewer');
+  }
+  if (user.role === 'admin' || user.role === 'viewer') {
     state.mode = 'proktor';
     state.page = 'dashboard';
   } else if (user.role === 'guru') {
@@ -1281,7 +1317,7 @@ function toArabicKelas(kelasStr) {
 }
 
 function switchTeacher(teacherId) {
-  if (state.authUser && state.authUser.role !== 'admin') return;
+  if (state.authUser && !hasAdminView()) return;
   state.activeTeacherId = teacherId;
   const mine = getTeacherAssignments(teacherId);
   if (mine.length > 0) {
@@ -1300,7 +1336,7 @@ function switchTeacher(teacherId) {
 }
 
 function switchMode(mode) {
-  if (state.authUser && state.authUser.role !== 'admin') return;
+  if (state.authUser && !hasAdminView()) return;
   state.mode = mode;
   state.page = 'dashboard';
   if (mode === 'guru') {
@@ -1328,7 +1364,7 @@ function renderModeButtons() {
   const bc = document.getElementById('proktor-breadcrumb');
   const bcPrefix = document.getElementById('breadcrumb-prefix');
   const tWrap = document.getElementById('teacher-switcher-wrap');
-  const isAdmin = Boolean(state.authUser && state.authUser.role === 'admin');
+  const isAdmin = hasAdminView();
 
   if (modeWrap) {
     modeWrap.classList.toggle('hidden', !isAdmin);

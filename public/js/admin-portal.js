@@ -72,6 +72,10 @@ function renderStatusNilaiKelas() {
 }
 
 async function downloadDatabaseBackup() {
+  if (isViewerRole()) {
+    showToast('Mode Viewer (Hanya Lihat): unduh backup database dinonaktifkan demi keamanan data.', 'warning');
+    return;
+  }
   showToast('Menyiapkan backup database...');
   try {
     const res = await fetch('/api/backup/db');
@@ -135,6 +139,7 @@ function updateAdminWaPreview() {
 
 async function saveAdminInfoFromForm(e) {
   if (e) e.preventDefault();
+  if (guardViewerWrite()) return;
   const inp = document.getElementById('admin-wa-input');
   const raw = inp ? inp.value : '';
   const normalized = normalizeWhatsAppNumber(raw);
@@ -157,12 +162,13 @@ async function saveAdminInfoFromForm(e) {
 
 function renderInformasiAdmin() {
   const curWa = (state.pesantren && state.pesantren.adminWhatsapp) || '';
+  const isViewer = isViewerRole();
   return `
-    ${renderPageHeader('Informasi Admin', 'Atur nomor WhatsApp admin/operator pesantren yang tertaut ke tombol Hubungi Operator pada halaman login.', renderDirtyBadge('info-admin'))}
+    ${renderPageHeader('Informasi Admin', 'Atur nomor WhatsApp admin/operator pesantren yang tertaut ke tombol Hubungi Operator pada halaman login.', isViewer ? '' : renderDirtyBadge('info-admin'))}
     <form onsubmit="saveAdminInfoFromForm(event)" class="rdp-card p-5 max-w-xl space-y-4 text-xs">
       <div>
         <label for="admin-wa-input" class="block font-bold text-[#0f4c3a] mb-1">Nomor WhatsApp Admin / Operator</label>
-        <input id="admin-wa-input" type="tel" inputmode="tel" value="${escapeHtml(curWa)}" placeholder="Contoh: 081234567890 atau 6281234567890" oninput="markFormDirty('info-admin', true); updateAdminWaPreview();" class="w-full px-3 py-2.5 rounded-lg border border-[#e7dcc3] bg-white text-sm text-[#0f4c3a] focus:outline-none focus:ring-2 focus:ring-[#c9a227] focus:border-[#c9a227]" />
+        <input id="admin-wa-input" type="tel" inputmode="tel" value="${escapeHtml(curWa)}" placeholder="Contoh: 081234567890 atau 6281234567890" ${isViewer ? 'readonly' : 'oninput="markFormDirty(\'info-admin\', true); updateAdminWaPreview();"'} class="w-full px-3 py-2.5 rounded-lg border border-[#e7dcc3] ${isViewer ? 'bg-slate-50 text-slate-600 cursor-default' : 'bg-white text-[#0f4c3a]'} text-sm focus:outline-none focus:ring-2 focus:ring-[#c9a227] focus:border-[#c9a227]" />
         <p class="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
           Awalan <code>08…</code> otomatis dikonversi ke format internasional <code>628…</code> saat disimpan. Kosongkan jika ingin menonaktifkan tautan WhatsApp di halaman login.
         </p>
@@ -171,33 +177,47 @@ function renderInformasiAdmin() {
         ${getAdminWaPreviewHtml(curWa)}
       </div>
       <div class="flex flex-wrap items-center gap-2 pt-1">
-        <button type="submit" class="min-h-[40px] inline-flex items-center px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm transition">
-          Simpan Informasi Admin
-        </button>
+        ${isViewer ? `
+          <button type="button" disabled class="min-h-[40px] inline-flex items-center px-4 py-2 rounded-lg bg-[#0f4c3a] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm opacity-50 cursor-not-allowed">
+            Simpan Informasi Admin (Hanya Lihat)
+          </button>
+        ` : `
+          <button type="submit" class="min-h-[40px] inline-flex items-center px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm transition">
+            Simpan Informasi Admin
+          </button>
+        `}
       </div>
     </form>
   `;
 }
 
 function renderBackup() {
+  const isViewer = isViewerRole();
   return `
     ${renderPageHeader('Backup Database', 'Unduh salinan lengkap database aplikasi (tanpa token sesi aktif) untuk arsip keamanan.')}
     <div class="rdp-card p-5 max-w-lg space-y-3 text-xs">
       <h2 class="font-bold text-sm text-[#0f4c3a]">Backup Database RDP</h2>
       <p class="text-slate-600 leading-relaxed">Unduh salinan lengkap database (format <code>.db</code> di server lokal atau <code>.sql</code> di Cloudflare D1) yang berisi profil pesantren, kelas, guru, mapel, santri, dan nilai (tanpa token sesi aktif).</p>
-      <button type="button" onclick="downloadDatabaseBackup()" class="min-h-[40px] inline-flex items-center px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm transition">Download Backup Database</button>
+      ${isViewer ? `
+        <div class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 text-sky-900 font-medium">
+          Mode Viewer (Hanya Lihat): unduh backup database lengkap dinonaktifkan demi keamanan kredensial pengguna.
+        </div>
+        <button type="button" disabled class="min-h-[40px] inline-flex items-center px-4 py-2 rounded-lg bg-[#0f4c3a] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm opacity-50 cursor-not-allowed">Download Backup Database (Nonaktif)</button>
+      ` : `
+        <button type="button" onclick="downloadDatabaseBackup()" class="min-h-[40px] inline-flex items-center px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm transition">Download Backup Database</button>
+      `}
     </div>
   `;
 }
 
 // ===================== AKUN & HAK AKSES (ADMIN) =====================
 async function loadUsersList(showDoneToast = false) {
-  if (!state.authUser || state.authUser.role !== 'admin') return false;
+  if (!state.authUser || !hasAdminView()) return false;
   if (state._usersLoading) return false;
   state._usersLoading = true;
   try {
     const res = await apiCall('GET', '/api/users');
-    if (!state.authUser || state.authUser.role !== 'admin') return false;
+    if (!state.authUser || !hasAdminView()) return false;
     if (res && res.users) {
       state.usersList = res.users;
       state.usersLoaded = true;
@@ -225,9 +245,11 @@ function renderUsersManagement() {
   const countByRole = {
     all: state.usersList.length,
     admin: state.usersList.filter(u => u.role === 'admin').length,
+    viewer: state.usersList.filter(u => u.role === 'viewer').length,
     guru: state.usersList.filter(u => u.role === 'guru').length,
     siswa: state.usersList.filter(u => u.role === 'siswa').length
   };
+  const isViewer = isViewerRole();
 
   return `
     ${renderPageHeader(
@@ -236,30 +258,38 @@ function renderUsersManagement() {
       `<button type="button" onclick="loadUsersList(true)" class="px-3 py-2 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 text-xs font-semibold">Refresh Akun</button>`
     )}
     <div class="rdp-card p-5 space-y-4">
-      <form onsubmit="createUserAccount(event)" class="grid sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
-        <input id="new-u-username" aria-label="Username, NISN, atau NUPTK" type="text" required placeholder="Username / NISN / NUPTK" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
-        <input id="new-u-password" aria-label="Password akun baru" type="password" required placeholder="Password" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
-        <input id="new-u-name" aria-label="Nama Tampilan" type="text" required placeholder="Nama Tampilan" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
-        <select id="new-u-role" aria-label="Role akun" onchange="toggleNewUserLink()" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white">
-          <option value="admin">Admin</option>
-          <option value="guru" selected>Guru</option>
-          <option value="siswa">Siswa</option>
-        </select>
-        <select id="new-u-teacher" aria-label="Tautkan ke Guru" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white">
-          <option value="">- Pilih Guru -</option>
-          ${sortByLabel(getActiveTeachers(), t => t.nama).map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.nama)}</option>`).join('')}
-        </select>
-        <select id="new-u-student" aria-label="Tautkan ke Santri" class="hidden border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white">
-          <option value="">- Pilih Santri -</option>
-          ${sortByLabel(state.students, st => st.nama).map(st => `<option value="${st.id}">${escapeHtml(st.nama)} (${escapeHtml(st.kelas)})</option>`).join('')}
-        </select>
-        <button type="submit" class="py-2 px-3 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">+ Tambah Akun</button>
-      </form>
+      ${isViewer ? `
+        <div class="rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900 font-medium">
+          Mode Viewer: pembuatan akun baru, reset password, dan penghapusan akun dinonaktifkan.
+        </div>
+      ` : `
+        <form onsubmit="createUserAccount(event)" class="grid sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
+          <input id="new-u-username" aria-label="Username, NISN, atau NUPTK" type="text" required placeholder="Username / NISN / NUPTK" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
+          <input id="new-u-password" aria-label="Password akun baru" type="password" required placeholder="Password" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
+          <input id="new-u-name" aria-label="Nama Tampilan" type="text" required placeholder="Nama Tampilan" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
+          <select id="new-u-role" aria-label="Role akun" onchange="toggleNewUserLink()" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white">
+            <option value="admin">Admin</option>
+            <option value="viewer">Viewer (Hanya Lihat)</option>
+            <option value="guru" selected>Guru</option>
+            <option value="siswa">Siswa</option>
+          </select>
+          <select id="new-u-teacher" aria-label="Tautkan ke Guru" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white">
+            <option value="">- Pilih Guru -</option>
+            ${sortByLabel(getActiveTeachers(), t => t.nama).map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.nama)}</option>`).join('')}
+          </select>
+          <select id="new-u-student" aria-label="Tautkan ke Santri" class="hidden border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white">
+            <option value="">- Pilih Santri -</option>
+            ${sortByLabel(state.students, st => st.nama).map(st => `<option value="${st.id}">${escapeHtml(st.nama)} (${escapeHtml(st.kelas)})</option>`).join('')}
+          </select>
+          <button type="submit" class="py-2 px-3 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">+ Tambah Akun</button>
+        </form>
+      `}
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex flex-wrap items-center gap-1.5">
           ${[
             ['all', 'Semua'],
             ['admin', 'Admin'],
+            ['viewer', 'Viewer'],
             ['guru', 'Guru'],
             ['siswa', 'Siswa']
           ].map(([k, lbl]) => `
@@ -287,10 +317,14 @@ function renderUsersManagement() {
             ` : filtered.map((u, i) => {
               const linked = u.role === 'guru'
                 ? (state.teachers.find(t => t.id === u.teacherId)?.nama || u.teacherId || '-')
-                : (u.role === 'siswa' ? (state.students.find(s => s.id === u.studentId)?.nama || `ID ${u.studentId || '-'}`) : 'Akses Penuh');
+                : (u.role === 'siswa'
+                  ? (state.students.find(s => s.id === u.studentId)?.nama || `ID ${u.studentId || '-'}`)
+                  : (u.role === 'viewer' ? 'Akses Lihat Semua (Demo)' : 'Akses Penuh'));
               const badgeCls = u.role === 'admin'
                 ? 'bg-[#0f4c3a]/10 text-[#0f4c3a] border border-[#0f4c3a]/25'
-                : (u.role === 'guru' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800');
+                : (u.role === 'viewer'
+                  ? 'bg-sky-100 text-sky-800 border border-sky-200'
+                  : (u.role === 'guru' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'));
               return `
                 <tr class="hover:bg-[#fbf8f1]">
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${i + 1}</td>
@@ -300,8 +334,10 @@ function renderUsersManagement() {
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-slate-600">${escapeHtml(linked)}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center"><span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">Aktif (Terenkripsi)</span></td>
                   <td class="px-3 py-2 text-center space-x-1 whitespace-nowrap">
-                    <button type="button" data-uname="${escapeHtml(u.username)}" onclick="resetUserPassword(${u.id}, this.dataset.uname)" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 font-semibold">Reset Password</button>
-                    <button type="button" onclick="deleteUserAccount(${u.id})" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold">Hapus</button>
+                    ${isViewer ? '<span class="text-slate-400 italic">Hanya Lihat</span>' : `
+                      <button type="button" data-uname="${escapeHtml(u.username)}" onclick="resetUserPassword(${u.id}, this.dataset.uname)" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 font-semibold">Reset Password</button>
+                      <button type="button" onclick="deleteUserAccount(${u.id})" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold">Hapus</button>
+                    `}
                   </td>
                 </tr>
               `;
@@ -322,6 +358,7 @@ function toggleNewUserLink() {
 
 async function createUserAccount(e) {
   e.preventDefault();
+  if (guardViewerWrite()) return;
   const username = document.getElementById('new-u-username').value.trim();
   const password = document.getElementById('new-u-password').value;
   const displayName = document.getElementById('new-u-name').value.trim();
@@ -339,6 +376,7 @@ async function createUserAccount(e) {
 }
 
 async function resetUserPassword(uid, uname) {
+  if (guardViewerWrite()) return;
   const pw = await openInputModal({
     title: 'Reset Password Akun',
     message: `Masukkan password baru untuk akun "${uname}".`,
@@ -356,6 +394,7 @@ async function resetUserPassword(uid, uname) {
 }
 
 async function deleteUserAccount(uid) {
+  if (guardViewerWrite()) return;
   const ok = await openConfirmModal({
     title: 'Hapus Akun Pengguna',
     message: 'Hapus akun pengguna ini secara permanen? Tindakan ini tidak dapat dibatalkan.',
@@ -805,7 +844,7 @@ function applyRemoteStatePayload(remote, preserveNav = true, preserveScoreFocus 
   state.mutatedStudents = Array.isArray(remote.mutatedStudents) ? remote.mutatedStudents : [];
   state.activities = remote.activities;
   if (!preserveNav && state.authUser) applyAuthRole(state.authUser);
-  if (state.authUser && state.authUser.role === 'admin') {
+  if (state.authUser && hasAdminView()) {
     if (!state.teachers.some(t => t.id === state.activeTeacherId) && state.teachers.length > 0) {
       state.activeTeacherId = state.teachers[0].id;
     }

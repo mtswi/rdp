@@ -13,6 +13,7 @@ const {
   SECURITY_HEADERS,
   formatWibTimestamp,
   roleToActivityLevel,
+  isValidUserRole,
   isValidImageDataUrl,
   parseBoundedInt,
   parseBoundedNumber,
@@ -514,7 +515,10 @@ function requireRole(req, res, allowedRoles) {
     return null;
   }
   if (allowedRoles && !allowedRoles.includes(user.role)) {
-    sendJson(res, 403, { error: 'Akses ditolak untuk peran ini' });
+    const msg = user.role === 'viewer'
+      ? 'Mode Viewer (Hanya Lihat): akses hanya lihat, tidak diizinkan untuk aksi ini.'
+      : 'Akses ditolak untuk peran ini';
+    sendJson(res, 403, { error: msg });
     return null;
   }
   return user;
@@ -586,6 +590,12 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
       if (!validateOrigin(req)) {
         return sendJson(res, 403, { error: 'Permintaan lintas origin tidak diizinkan' });
+      }
+      if (pathname !== '/api/login' && pathname !== '/api/logout') {
+        const sessionUser = getSessionUser(req);
+        if (sessionUser && sessionUser.role === 'viewer') {
+          return sendJson(res, 403, { error: 'Mode Viewer (Hanya Lihat): akun ini tidak memiliki izin untuk mengubah data di database.' });
+        }
       }
     }
 
@@ -730,8 +740,10 @@ const server = http.createServer(async (req, res) => {
         teacherId: userRow.teacherId,
         studentId: userRow.studentId
       };
-      const mustChangePassword = isDefaultImportPassword(pw);
-      logActivity(user, 'Login ke aplikasi RDP');
+      const mustChangePassword = userRow.role !== 'viewer' && isDefaultImportPassword(pw);
+      if (user.role !== 'viewer') {
+        logActivity(user, 'Login ke aplikasi RDP');
+      }
       return sendJson(res, 200, { ok: true, user, mustChangePassword }, {
         'Set-Cookie': buildSessionCookie(req, token, SESSION_TTL_SEC)
       });
@@ -755,7 +767,7 @@ const server = http.createServer(async (req, res) => {
     // Single-RTT app bootstrap (returns branding if unauthenticated, or user + scoped state if authenticated)
     if (method === 'GET' && pathname === '/api/bootstrap') {
       const user = getSessionUser(req);
-      if (user && ['admin', 'guru', 'siswa'].includes(user.role)) {
+      if (user && ['admin', 'guru', 'siswa', 'viewer'].includes(user.role)) {
         const state = buildScopedStateForUser(user, { omitMedia: false });
         return sendJson(res, 200, { authenticated: true, user, state });
       }
@@ -797,9 +809,9 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // Users management (Admin only)
+    // Users management (Admin full access, Viewer read-only list without passwordHash)
     if (method === 'GET' && pathname === '/api/users') {
-      if (!requireRole(req, res, ['admin'])) return;
+      if (!requireRole(req, res, ['admin', 'viewer'])) return;
       const users = db.prepare('SELECT id, username, role, displayName, teacherId, studentId FROM users ORDER BY id ASC').all();
       return sendJson(res, 200, { users });
     }
@@ -816,7 +828,7 @@ const server = http.createServer(async (req, res) => {
       if (cleanPassword.trim().length < 6 || cleanPassword.length > 256) {
         return sendJson(res, 400, { error: 'Password minimal 6 karakter' });
       }
-      if (!['admin', 'guru', 'siswa'].includes(role)) {
+      if (!isValidUserRole(role)) {
         return sendJson(res, 400, { error: 'Role tidak valid' });
       }
       let linkedTeacherId = null;
@@ -897,7 +909,7 @@ const server = http.createServer(async (req, res) => {
 
     // Full state hydration (scoped by role)
     if (method === 'GET' && pathname === '/api/state') {
-      const user = requireRole(req, res, ['admin', 'guru', 'siswa']);
+      const user = requireRole(req, res, ['admin', 'guru', 'siswa', 'viewer']);
       if (!user) return;
       const omitMedia = url.searchParams.get('omitMedia') === '1';
       const state = buildScopedStateForUser(user, { omitMedia });

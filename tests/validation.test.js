@@ -15,6 +15,7 @@ const {
   parseAndValidatePredikatConfig,
   isDefaultImportPassword,
   roleToActivityLevel,
+  isValidUserRole,
   formatWibTimestamp
 } = require('../shared/validation');
 
@@ -85,7 +86,15 @@ test('default import password detector, role level, and WIB timestamp', () => {
   assert.equal(isDefaultImportPassword('guru123'), true);
   assert.equal(isDefaultImportPassword('customStrong99!'), false);
   assert.equal(roleToActivityLevel('admin'), 'Admin');
+  assert.equal(roleToActivityLevel('viewer'), 'Viewer');
   assert.equal(roleToActivityLevel('siswa'), 'Siswa');
   assert.equal(roleToActivityLevel('guru'), 'Guru');
+  assert.equal(isValidUserRole('admin'), true);
+  assert.equal(isValidUserRole('guru'), true);
+  assert.equal(isValidUserRole('siswa'), true);
+  assert.equal(isValidUserRole('viewer'), true);
+  assert.equal(isValidUserRole('superadmin'), false);
+  assert.equal(isValidUserRole(''), false);
+  assert.equal(isValidUserRole(null), false);
   assert.match(formatWibTimestamp(new Date('2026-01-01T00:00:00Z')), /^01 Jan 2026, 07:00 WIB$/);
 });

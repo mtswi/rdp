@@ -76,6 +76,7 @@ function _openStudentActionOverlay({ mode, studentId = null, title, subtitle, su
 }
 
 function openAddStudentModal() {
+  if (guardViewerWrite()) return;
   const sortedClasses = sortClasses(state.classes || []);
   if (sortedClasses.length === 0) {
     showToast('Tambahkan kelas terlebih dahulu di menu Kelas → Wali Kelas');
@@ -153,6 +154,7 @@ function openAddStudentModal() {
 }
 
 function openMoveStudentModal(studentId) {
+  if (guardViewerWrite()) return;
   const st = state.students.find(s => s.id === Number(studentId));
   if (!st) return;
   const targetChoices = sortClasses((state.classes || []).filter(c => c.kode !== st.kelas));
@@ -189,6 +191,7 @@ function openMoveStudentModal(studentId) {
 }
 
 function openMutasiKeluarModal(studentId) {
+  if (guardViewerWrite()) return;
   const st = state.students.find(s => s.id === Number(studentId));
   if (!st) return;
   const p = state.pesantren || {};
@@ -221,6 +224,7 @@ function openMutasiKeluarModal(studentId) {
 
 async function submitStudentActionModal(e) {
   e.preventDefault();
+  if (guardViewerWrite()) return;
   if (!_studentModalState) return;
   const { mode, studentId } = _studentModalState;
   const submitBtn = document.getElementById('student-action-modal-submit');
@@ -297,6 +301,7 @@ async function submitStudentActionModal(e) {
 }
 
 async function restoreMutatedStudent(studentId) {
+  if (guardViewerWrite()) return;
   const st = (state.mutatedStudents || []).find(s => s.id === Number(studentId));
   if (!st) return;
   const ok = await openConfirmModal({
@@ -418,7 +423,7 @@ function renderDataSiswa() {
               Hapus Kelas ${escapeHtml(kelas || '')}
             </button>
           ` : `
-            <span class="px-2.5 py-1 rounded-lg bg-white border border-[#e7dcc3] text-slate-600 font-medium">Mode baca (Wali Kelas)</span>
+            <span class="px-2.5 py-1 rounded-lg bg-white border border-[#e7dcc3] text-slate-600 font-medium">${isViewerRole() ? 'Mode Viewer (Hanya Lihat)' : 'Mode baca (Wali Kelas)'}</span>
           `}
         </div>
       </div>
@@ -561,6 +566,7 @@ async function handleStudentUpload(e) {
   const inputEl = e.target;
   const file = inputEl && inputEl.files && inputEl.files[0];
   if (inputEl) inputEl.value = '';
+  if (guardViewerWrite()) return;
   if (!kelas) { showToast('Pilih kelas terlebih dahulu'); return; }
   if (!file) return;
   if (state._uploadingStudents) { showToast('Upload santri sebelumnya masih diproses...'); return; }
@@ -688,6 +694,7 @@ async function handleStudentUpload(e) {
 }
 
 async function deleteAllStudentsInClass(kelas) {
+  if (guardViewerWrite()) return;
   if (!kelas) return;
   const count = state.students.filter(s => s.kelas === kelas).length;
   if (count === 0) {

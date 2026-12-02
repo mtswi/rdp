@@ -333,6 +333,7 @@ function toggleAssignModalKelas(checked) {
 }
 
 function openAssignModal() {
+  if (guardViewerWrite()) return;
   const overlay = document.getElementById('assign-modal-overlay');
   const body = document.getElementById('assign-modal-body');
   if (!overlay || !body) return;
@@ -429,8 +430,9 @@ function renderMengajarProktor() {
     return `<span class="ml-1">${state.assignSortDir === 'asc' ? '▲' : '▼'}</span>`;
   };
 
+  const isViewer = isViewerRole();
   return `
-    ${renderPageHeader('Setting Mengajar Ustadz / Guru', 'Kelola penugasan guru, mata pelajaran, dan kelas yang diampu.', `<button type="button" onclick="openAssignModal()" class="px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] text-xs font-bold shadow-sm transition whitespace-nowrap">+ Tambah Penugasan</button>`)}
+    ${renderPageHeader('Setting Mengajar Ustadz / Guru', 'Kelola penugasan guru, mata pelajaran, dan kelas yang diampu.', isViewer ? '<span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-semibold">Mode Viewer (Hanya Lihat)</span>' : `<button type="button" onclick="openAssignModal()" class="px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] text-xs font-bold shadow-sm transition whitespace-nowrap">+ Tambah Penugasan</button>`)}
     <div class="rdp-card p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="font-bold text-[#0f4c3a]">
@@ -480,7 +482,7 @@ function renderMengajarProktor() {
                 </td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-[#0f4c3a]">${escapeHtml(g.kelasListText)}</td>
                 <td class="px-3 py-2 text-center">
-                  <button type="button" onclick="deleteAssignmentGroup([${g.ids.join(',')}])" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold transition">Hapus</button>
+                  ${isViewer ? '<span class="text-slate-400 italic">Hanya Lihat</span>' : `<button type="button" onclick="deleteAssignmentGroup([${g.ids.join(',')}])" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold transition">Hapus</button>`}
                 </td>
               </tr>
             `).join('')}
@@ -503,6 +505,7 @@ function renderMengajarProktor() {
 }
 
 async function deleteAssignment(id) {
+  if (guardViewerWrite()) return;
   const res = await apiCall('DELETE', `/api/assignments/${id}`);
   if (!res || !res.ok) return;
   state.assignments = state.assignments.filter(x => x.id !== id);
@@ -511,6 +514,7 @@ async function deleteAssignment(id) {
 }
 
 async function deleteAssignmentGroup(ids) {
+  if (guardViewerWrite()) return;
   if (!Array.isArray(ids) || ids.length === 0) return;
   const ok = await openConfirmModal({
     title: 'Hapus Penugasan Mengajar',
@@ -529,6 +533,7 @@ async function deleteAssignmentGroup(ids) {
 
 async function addAssignment(e) {
   e.preventDefault();
+  if (guardViewerWrite()) return;
   const teacherId = document.getElementById('assign-teacher')?.value || '';
   const mapel = document.getElementById('assign-mapel')?.value || '';
   const wrap = document.getElementById('assign-kelas-cards-wrap');
@@ -638,6 +643,7 @@ function saveLocalScoreDraft(kelasKode, subId) {
 }
 
 async function savePenilaianToServer(assignId, subId, kelasKode, silent = false) {
+  if (guardViewerWrite()) return false;
   const targets = state.students.filter(st => st.kelas === kelasKode);
   if (targets.length === 0) {
     if (!silent) showToast('Tidak ada santri untuk disimpan');
@@ -677,6 +683,7 @@ async function savePenilaianToServer(assignId, subId, kelasKode, silent = false)
 }
 
 async function toggleAssignmentSent(assignId, subId, kelasKode) {
+  if (guardViewerWrite()) return;
   const kObj = state.assignments.find(k => k.id === assignId);
   if (!kObj) return;
   const nextSent = !kObj.sent;
@@ -800,7 +807,9 @@ function renderPenilaian() {
   if (!sub) return `<div class="rdp-card border-rose-200 bg-rose-50 p-6 text-sm text-rose-800">Mata pelajaran <b>${escapeHtml(kObj.mapel)}</b> tidak ditemukan pada daftar mata pelajaran. Hubungi Proktor/Admin.</div>`;
   const curTeacher = getCurrentTeacher();
   const isLocked = Boolean(kObj.sent);
-  const hasLocalDraft = !isLocked && loadLocalScoreDraft(kObj.kode, sub.id);
+  const isViewer = isViewerRole();
+  const isReadOnly = isLocked || isViewer;
+  const hasLocalDraft = !isReadOnly && loadLocalScoreDraft(kObj.kode, sub.id);
   const classStudents = state.students.filter(st => st.kelas === kObj.kode);
   const filledCount = classStudents.filter(st => hasScoreValue(st.scores && st.scores[sub.id])).length;
   const fillPct = classStudents.length > 0 ? Math.round((filledCount / classStudents.length) * 100) : 0;
@@ -834,27 +843,33 @@ function renderPenilaian() {
           <button type="button" data-kelas="${escapeHtml(kObj.kode)}" onclick="downloadNilaiTemplate(${sub.id}, this.dataset.kelas)" class="px-3 py-2 rounded-lg border border-[#e7dcc3] bg-[#fbf8f1] hover:bg-[#efe6d0] text-[#0f4c3a] text-xs font-semibold transition flex items-center gap-1.5">
             <span>⬇</span> Download Template
           </button>
-          ${isLocked ? '' : `
-            <label class="px-3 py-2 rounded-lg border border-[#c9a227] bg-[#fdfaf2] hover:bg-[#f5ebd0] text-[#7c5e10] text-xs font-semibold cursor-pointer transition flex items-center gap-1.5">
-              <span>⬆</span> Upload Nilai
-              <input type="file" accept=".xlsx,.xls,.csv" class="hidden" data-kelas="${escapeHtml(kObj.kode)}" onchange="handleNilaiUpload(event, ${kObj.id}, ${sub.id}, ${jamNum}, this.dataset.kelas)" />
-            </label>
-            <button id="btn-save-nilai-top" type="button" data-kelas="${escapeHtml(kObj.kode)}" onclick="savePenilaianToServer(${kObj.id}, ${sub.id}, this.dataset.kelas)" class="px-3.5 py-2 rounded-lg border-2 border-[#136048] bg-white hover:bg-[#f0f7f4] text-[#0f4c3a] text-xs font-bold transition">
-              Save Nilai
+          ${isViewer ? '' : `
+            ${isLocked ? '' : `
+              <label class="px-3 py-2 rounded-lg border border-[#c9a227] bg-[#fdfaf2] hover:bg-[#f5ebd0] text-[#7c5e10] text-xs font-semibold cursor-pointer transition flex items-center gap-1.5">
+                <span>⬆</span> Upload Nilai
+                <input type="file" accept=".xlsx,.xls,.csv" class="hidden" data-kelas="${escapeHtml(kObj.kode)}" onchange="handleNilaiUpload(event, ${kObj.id}, ${sub.id}, ${jamNum}, this.dataset.kelas)" />
+              </label>
+              <button id="btn-save-nilai-top" type="button" data-kelas="${escapeHtml(kObj.kode)}" onclick="savePenilaianToServer(${kObj.id}, ${sub.id}, this.dataset.kelas)" class="px-3.5 py-2 rounded-lg border-2 border-[#136048] bg-white hover:bg-[#f0f7f4] text-[#0f4c3a] text-xs font-bold transition">
+                Save Nilai
+              </button>
+            `}
+            <button id="btn-send-nilai-top" type="button" data-kelas="${escapeHtml(kObj.kode)}" onclick="toggleAssignmentSent(${kObj.id}, ${sub.id}, this.dataset.kelas)" class="px-4 py-2 rounded-lg ${isLocked ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227]'} text-xs font-bold shadow-sm transition">
+              ${isLocked ? 'Batalkan Kirim' : 'Kirim Nilai'}
             </button>
           `}
-          <button id="btn-send-nilai-top" type="button" data-kelas="${escapeHtml(kObj.kode)}" onclick="toggleAssignmentSent(${kObj.id}, ${sub.id}, this.dataset.kelas)" class="px-4 py-2 rounded-lg ${isLocked ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227]'} text-xs font-bold shadow-sm transition">
-            ${isLocked ? 'Batalkan Kirim' : 'Kirim Nilai'}
-          </button>
         </div>
       </div>
-      ${isLocked ? '' : `<div class="hidden md:block text-xs text-slate-500">Tips input cepat: tekan <b>Enter</b> atau panah <b>↑ / ↓</b> untuk berpindah baris santri.</div>`}
+      ${isReadOnly ? '' : `<div class="hidden md:block text-xs text-slate-500">Tips input cepat: tekan <b>Enter</b> atau panah <b>↑ / ↓</b> untuk berpindah baris santri.</div>`}
     </div>
-    ${isLocked ? `
+    ${isViewer ? `
+      <div class="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900">
+        <b>Mode Viewer (Hanya Lihat)</b> — Anda dapat melihat daftar nilai dan mengunduh template, namun input &amp; penyimpanan nilai dinonaktifkan.
+      </div>
+    ` : (isLocked ? `
       <div class="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900">
         <b>Nilai sudah dikirim dan dikunci.</b> Jika Anda perlu melakukan perubahan, klik tombol <b>Batalkan Kirim</b> terlebih dahulu.
       </div>
-    ` : ''}
+    ` : '')}
     ${report ? `
       <div class="rounded-xl border ${report.hasMismatch ? 'border-amber-300 bg-amber-50/90 text-amber-950' : 'border-emerald-300 bg-emerald-50/90 text-emerald-950'} p-4 shadow-sm text-xs space-y-2">
         <div class="flex items-start justify-between gap-2">
@@ -927,7 +942,7 @@ function renderPenilaian() {
               <th class="px-3 py-3 bg-[#fbf8f1]">Nama Santri (${escapeHtml(kObj.kelas)})</th>
               <th class="px-3 py-2.5 text-center bg-[#fbf8f1]">
                 <div>الدرجة (Nilai)</div>
-                ${isLocked ? '' : `
+                ${isReadOnly ? '' : `
                   <div class="mt-1.5 flex flex-wrap items-center justify-center gap-1.5 font-normal">
                     <input id="default-nilai-input" type="number" inputmode="decimal" min="0" max="100" placeholder="Default" aria-label="Nilai default kelas"
                       class="w-20 border border-emerald-400 bg-emerald-50/70 rounded-lg px-2 py-1 text-center text-xs font-semibold text-emerald-900 placeholder-emerald-600/70 tabular-nums" />
@@ -959,12 +974,12 @@ function renderPenilaian() {
                   <td class="px-3 py-2.5 font-semibold text-slate-900">${escapeHtml(st.nama)}</td>
                   <td class="px-3 py-2 text-center">
                     <div class="inline-flex flex-col items-center">
-                      <input id="nilai-cell-${st.id}" data-row-idx="${i}" type="number" inputmode="decimal" min="0" max="100" placeholder="–" value="${numVal}" ${isLocked ? 'disabled' : ''}
+                      <input id="nilai-cell-${st.id}" data-row-idx="${i}" type="number" inputmode="decimal" min="0" max="100" placeholder="–" value="${numVal}" ${isReadOnly ? 'disabled' : ''}
                         aria-label="Nilai ${escapeHtml(st.nama)}"
                         data-kelas="${escapeHtml(kObj.kode)}"
                         onkeydown="handleNilaiKeydown(event, ${i}, 'row')"
                         oninput="stScore(${st.id},${sub.id},this.value,${jamNum},this.dataset.kelas,'nilai-cell-${st.id}')"
-                        class="w-20 border ${isLow ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-slate-300 bg-white'} ${isLocked ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : ''} rounded-lg px-2 py-1.5 text-center text-sm font-semibold tabular-nums" />
+                        class="w-20 border ${isLow ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-slate-300 bg-white'} ${isReadOnly ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : ''} rounded-lg px-2 py-1.5 text-center text-sm font-semibold tabular-nums" />
                       <span id="typo-warn-${st.id}" class="${isLow ? '' : 'hidden'} text-xs font-semibold text-amber-700 mt-0.5">⚠ &lt; 60 (Cek typo)</span>
                     </div>
                   </td>
@@ -979,7 +994,7 @@ function renderPenilaian() {
               `;
             }).join('')}
           </tbody>
-          ${classStudents.length > 0 ? `
+          ${classStudents.length > 0 && !isViewer ? `
             <tfoot>
               <tr class="bg-[#fbf8f1] border-t-2 border-[#e7dcc3]">
                 <td colspan="3" class="px-3 py-3 text-right text-xs text-slate-600 font-semibold">${isLocked ? 'Nilai sedang dikunci. Batalkan kirim untuk mengubah nilai:' : 'Perubahan sementara tersimpan lokal. Klik tombol untuk menyimpan ke server:'}</td>
@@ -1004,7 +1019,7 @@ function renderPenilaian() {
 
     <!-- MOBILE TOUCH-FRIENDLY GRADING CARDS (< 768px) -->
     <div class="md:hidden space-y-2.5 penilaian-mobile-cards">
-      ${!isLocked && classStudents.length > 0 ? `
+      ${!isReadOnly && classStudents.length > 0 ? `
         <div class="rdp-card p-3.5 bg-[#fbf8f1] space-y-2">
           <div class="text-xs font-bold text-[#0f4c3a]">Isi Nilai Default Kelas</div>
           <div class="flex flex-wrap items-center gap-2">
@@ -1039,12 +1054,12 @@ function renderPenilaian() {
                 <div class="text-xs font-mono text-slate-500 mt-0.5 pl-8">NISN: ${escapeHtml(st.nisn)}</div>
               </div>
               <div class="flex-shrink-0">
-                <input id="nilai-mob-${st.id}" data-mob-row-idx="${i}" type="number" inputmode="decimal" min="0" max="100" placeholder="–" value="${numVal}" ${isLocked ? 'disabled' : ''}
+                <input id="nilai-mob-${st.id}" data-mob-row-idx="${i}" type="number" inputmode="decimal" min="0" max="100" placeholder="–" value="${numVal}" ${isReadOnly ? 'disabled' : ''}
                   aria-label="Nilai ${escapeHtml(st.nama)}"
                   data-kelas="${escapeHtml(kObj.kode)}"
                   onkeydown="handleNilaiKeydown(event, ${i}, 'mob')"
                   oninput="stScore(${st.id},${sub.id},this.value,${jamNum},this.dataset.kelas,'nilai-mob-${st.id}')"
-                  class="w-20 h-11 border ${isLow ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-slate-300 bg-white'} ${isLocked ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : ''} rounded-lg px-2 py-1.5 text-center text-base font-bold tabular-nums" />
+                  class="w-20 h-11 border ${isLow ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-slate-300 bg-white'} ${isReadOnly ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : ''} rounded-lg px-2 py-1.5 text-center text-base font-bold tabular-nums" />
               </div>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#e7dcc3]/70 text-xs">
@@ -1059,7 +1074,7 @@ function renderPenilaian() {
           </div>
         `;
       }).join('')}
-      ${classStudents.length > 0 ? `
+      ${classStudents.length > 0 && !isViewer ? `
         <div class="rdp-card p-3.5 bg-[#fbf8f1] flex items-center gap-2">
           ${isLocked ? '' : `
             <button id="btn-save-nilai-mob" type="button" data-kelas="${escapeHtml(kObj.kode)}" onclick="savePenilaianToServer(${kObj.id}, ${sub.id}, this.dataset.kelas)" class="flex-1 py-2.5 px-3 rounded-lg border-2 border-[#136048] bg-white hover:bg-[#f0f7f4] text-[#0f4c3a] text-xs font-bold transition">
@@ -1076,6 +1091,7 @@ function renderPenilaian() {
 }
 
 async function applyDefaultNilai(subId, jam, kelasKode, source = 'desktop') {
+  if (guardViewerWrite()) return;
   if (!kelasKode) return;
   const inputId = source === 'mob' ? 'default-nilai-input-mob' : 'default-nilai-input';
   const emptyCbId = source === 'mob' ? 'default-nilai-empty-only-mob' : 'default-nilai-empty-only';
@@ -1121,6 +1137,7 @@ async function applyDefaultNilai(subId, jam, kelasKode, source = 'desktop') {
 }
 
 function stScore(studentId, subId, val, jam, kelasKode, sourceId = null) {
+  if (guardViewerWrite()) return;
   const s = state.students.find(x => x.id === studentId);
   if (!s) return;
   if (!s.scores) s.scores = {};
@@ -1345,6 +1362,7 @@ async function handleNilaiUpload(event, assignId, subId, jam, kelasKode) {
   const inputEl = event.target;
   const file = inputEl && inputEl.files && inputEl.files[0];
   if (inputEl) inputEl.value = '';
+  if (guardViewerWrite()) return;
   if (!file) return;
   if (file.size > 10 * 1024 * 1024) {
     showToast('Ukuran file maksimal 10 MB');

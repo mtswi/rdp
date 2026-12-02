@@ -371,7 +371,7 @@ function renderSortableTh({ label, key, activeKey, activeDir, onClickJs, align =
 }
 
 function openStatusNilaiItem(teacherId, kelasKode, mapelArab) {
-  if (state.authUser && state.authUser.role !== 'admin') return;
+  if (state.authUser && !hasAdminView()) return;
   if (!teacherId || !kelasKode || !mapelArab) return;
   state.mode = 'guru';
   state.activeTeacherId = teacherId;

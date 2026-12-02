@@ -24,8 +24,15 @@ function formatWibTimestamp(date = new Date()) {
   return `${dd} ${mmm} ${yyyy}, ${hh}:${mi} WIB`;
 }
 
+const VALID_USER_ROLES = Object.freeze(['admin', 'guru', 'siswa', 'viewer']);
+
+function isValidUserRole(role) {
+  return VALID_USER_ROLES.includes(String(role || ''));
+}
+
 function roleToActivityLevel(role) {
   if (role === 'admin') return 'Admin';
+  if (role === 'viewer') return 'Viewer';
   if (role === 'siswa') return 'Siswa';
   return 'Guru';
 }
@@ -166,6 +173,8 @@ module.exports = {
   WIB_MONTHS,
   formatWibTimestamp,
   roleToActivityLevel,
+  VALID_USER_ROLES,
+  isValidUserRole,
   isValidImageDataUrl,
   parseBoundedInt,
   parseBoundedNumber,

@@ -130,6 +130,7 @@ function formatTanggalIndo(isoStr) {
 }
 
 async function saveNomorSkKejuaraan() {
+  if (guardViewerWrite()) return;
   const inp = document.getElementById('input-nomor-sk');
   if (inp) state.pesantren.nomorSkKejuaraan = inp.value.trim();
   const res = await savePesantrenPartial({ nomorSkKejuaraan: state.pesantren.nomorSkKejuaraan });
@@ -138,7 +139,7 @@ async function saveNomorSkKejuaraan() {
 
 function openLampiranSkKejuaraanTab(autoPrint = false) {
   const inp = document.getElementById('input-nomor-sk');
-  if (inp) {
+  if (inp && !isViewerRole()) {
     const val = inp.value.trim();
     if (val !== state.pesantren.nomorSkKejuaraan) {
       state.pesantren.nomorSkKejuaraan = val;
@@ -304,6 +305,7 @@ function openLampiranSkKejuaraanTab(autoPrint = false) {
 function renderKejuaraanPage() {
   const { tabelA, tabelB, tabelC } = computeKejuaraanData();
   const nomorSk = state.pesantren.nomorSkKejuaraan || '001/SK-KEJ/PP-WI/XII/2025';
+  const isViewer = isViewerRole();
   return `
     <div class="space-y-5">
       ${renderPageHeader(
@@ -319,8 +321,10 @@ function renderKejuaraanPage() {
           <div class="flex-1 min-w-[260px] max-w-lg">
             <label for="input-nomor-sk" class="block font-bold text-[#0f4c3a] mb-1">Nomor SK Kejuaraan (Surat Keputusan)</label>
             <div class="flex gap-2">
-              <input id="input-nomor-sk" type="text" value="${escapeHtml(nomorSk)}" onchange="saveNomorSkKejuaraan()" placeholder="Contoh: 001/SK-KEJ/PP-WI/XII/2025" class="flex-1 border border-[#e7dcc3] rounded-lg px-3 py-1.5 bg-white font-mono font-semibold text-slate-800" />
-              <button type="button" onclick="saveNomorSkKejuaraan()" class="px-3 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold whitespace-nowrap">Simpan Nomor SK</button>
+              <input id="input-nomor-sk" type="text" value="${escapeHtml(nomorSk)}" ${isViewer ? 'readonly' : 'onchange="saveNomorSkKejuaraan()"'} placeholder="Contoh: 001/SK-KEJ/PP-WI/XII/2025" class="flex-1 border border-[#e7dcc3] rounded-lg px-3 py-1.5 ${isViewer ? 'bg-slate-50 text-slate-600' : 'bg-white text-slate-800'} font-mono font-semibold" />
+              ${isViewer
+                ? `<button type="button" disabled class="px-3 py-1.5 rounded-lg bg-[#136048] text-white font-semibold whitespace-nowrap opacity-50 cursor-not-allowed">Hanya Lihat</button>`
+                : `<button type="button" onclick="saveNomorSkKejuaraan()" class="px-3 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold whitespace-nowrap">Simpan Nomor SK</button>`}
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -487,11 +491,11 @@ function renderStatusNilai() {
   const totalSentAll = state.assignments.filter(a => a.sent).length;
   const totalAll = state.assignments.length;
   const persenAll = totalAll > 0 ? Math.round((totalSentAll / totalAll) * 100) : 0;
-  const isAdmin = Boolean(state.authUser && state.authUser.role === 'admin');
+  const canInspect = hasAdminView();
 
   const renderClassStatusChip = (r, item, extraCls = '') => {
     const cls = `inline-flex items-center gap-1 px-2 py-0.5 rounded font-bold text-xs shadow-sm ${extraCls} ${item.sent ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}`;
-    if (!isAdmin) {
+    if (!canInspect) {
       return `<span class="${cls}" title="${item.sent ? 'Sudah dikirim' : 'Belum dikirim'}"><span aria-hidden="true">${item.sent ? '✓' : '✕'}</span><span>${escapeHtml(item.kode)}</span></span>`;
     }
     return `<button type="button" data-teacher="${escapeHtml(r.teacherId)}" data-kelas="${escapeHtml(item.kode)}" data-mapel="${escapeHtml(r.mapel)}" onclick="openStatusNilaiItem(this.dataset.teacher, this.dataset.kelas, this.dataset.mapel)" class="${cls} hover:ring-2 hover:ring-[#c9a227] transition cursor-pointer" title="${item.sent ? 'Sudah dikirim' : 'Belum dikirim'} — Klik untuk buka Input Nilai ${escapeHtml(item.kode)}"><span aria-hidden="true">${item.sent ? '✓' : '✕'}</span><span>${escapeHtml(item.kode)}</span></button>`;

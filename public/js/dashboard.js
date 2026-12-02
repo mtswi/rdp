@@ -182,8 +182,11 @@ function renderProktorDashboard() {
 // ===================== PROFIL PESANTREN (WITH LOGO UPLOAD) =====================
 function renderProfilPesantren() {
   const m = state.pesantren;
+  const isViewer = isViewerRole();
+  const roAttr = isViewer ? 'readonly' : '';
+  const roCls = isViewer ? 'bg-slate-50 text-slate-600 cursor-default' : 'bg-white';
   return `
-    ${renderPageHeader('Profil Pesantren', 'Identitas lembaga, logo kop rapor, dan data penetapan rapor.', renderDirtyBadge('profil'))}
+    ${renderPageHeader('Profil Pesantren', 'Identitas lembaga, logo kop rapor, dan data penetapan rapor.', isViewer ? '' : renderDirtyBadge('profil'))}
     <div class="grid lg:grid-cols-3 gap-5 items-start">
       <div class="rdp-card p-5 text-center space-y-4">
         <h2 class="font-bold text-sm text-[#0f4c3a] border-b border-[#e7dcc3] pb-2">Logo Pesantren (Kop Rapor)</h2>
@@ -192,13 +195,15 @@ function renderProfilPesantren() {
             ? `<img src="${escapeHtml(m.logoDataUrl)}" alt="Logo Pesantren" class="w-full h-full object-contain p-1" />`
             : `<span class="text-xs text-slate-400 px-3">Belum ada logo</span>`}
         </div>
-        <div>
-          <label class="inline-flex items-center justify-center min-h-[38px] cursor-pointer px-4 py-2 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white text-xs font-semibold shadow-sm transition">
-            Upload Logo (.png / .jpg)
-            <input type="file" aria-label="Upload logo pesantren" accept="image/png,image/jpeg,image/webp,image/gif" onchange="handleLogoUpload(event)" class="hidden" />
-          </label>
-          ${m.logoDataUrl ? `<button type="button" onclick="savePesantrenPartial({logoDataUrl:null}).then(r => { if (r && r.ok) { state.pesantren.logoDataUrl=null; state._mediaStamp=computeLocalMediaStamp(state.pesantren); updateSidebarLogo(); renderPage(); showToast('Logo dihapus'); } })" class="block mx-auto mt-2 text-xs text-rose-600 hover:underline font-semibold">Hapus Logo</button>` : ''}
-        </div>
+        ${isViewer ? `<div class="text-xs text-slate-500 italic">Mode Viewer (Hanya Lihat)</div>` : `
+          <div>
+            <label class="inline-flex items-center justify-center min-h-[38px] cursor-pointer px-4 py-2 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white text-xs font-semibold shadow-sm transition">
+              Upload Logo (.png / .jpg)
+              <input type="file" aria-label="Upload logo pesantren" accept="image/png,image/jpeg,image/webp,image/gif" onchange="handleLogoUpload(event)" class="hidden" />
+            </label>
+            ${m.logoDataUrl ? `<button type="button" onclick="savePesantrenPartial({logoDataUrl:null}).then(r => { if (r && r.ok) { state.pesantren.logoDataUrl=null; state._mediaStamp=computeLocalMediaStamp(state.pesantren); updateSidebarLogo(); renderPage(); showToast('Logo dihapus'); } })" class="block mx-auto mt-2 text-xs text-rose-600 hover:underline font-semibold">Hapus Logo</button>` : ''}
+          </div>
+        `}
       </div>
 
       <div class="lg:col-span-2 rdp-card p-5 space-y-4 text-xs">
@@ -206,43 +211,45 @@ function renderProfilPesantren() {
         <div class="grid sm:grid-cols-2 gap-3.5">
           <div>
             <label for="prof-nama" class="block font-semibold text-[#0f4c3a] mb-1">Nama Pesantren (Latin)</label>
-            <input id="prof-nama" type="text" value="${escapeHtml(m.nama)}" oninput="state.pesantren.nama=this.value; markFormDirty('profil', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white" />
+            <input id="prof-nama" type="text" value="${escapeHtml(m.nama)}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.nama=this.value; markFormDirty('profil', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 ${roCls}" />
           </div>
           <div>
             <label for="prof-nama-arab" class="block font-semibold text-[#0f4c3a] mb-1">Nama Pesantren (Bahasa Arab)</label>
-            <input id="prof-nama-arab" type="text" dir="rtl" value="${escapeHtml(m.namaArab)}" oninput="state.pesantren.namaArab=this.value; markFormDirty('profil', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white arabic-font text-base" />
+            <input id="prof-nama-arab" type="text" dir="rtl" value="${escapeHtml(m.namaArab)}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.namaArab=this.value; markFormDirty('profil', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 ${roCls} arabic-font text-base" />
           </div>
           <div class="sm:col-span-2">
             <label for="prof-alamat" class="block font-semibold text-[#0f4c3a] mb-1">Alamat Pesantren</label>
-            <input id="prof-alamat" type="text" value="${escapeHtml(m.alamat || '')}" oninput="state.pesantren.alamat=this.value; markFormDirty('profil', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white" />
+            <input id="prof-alamat" type="text" value="${escapeHtml(m.alamat || '')}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.alamat=this.value; markFormDirty('profil', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 ${roCls}" />
           </div>
           <div>
             <label for="prof-nspp" class="block font-semibold text-[#0f4c3a] mb-1">NSPP / NSM</label>
-            <input id="prof-nspp" type="text" value="${escapeHtml(m.nspp)}" oninput="state.pesantren.nspp=this.value; markFormDirty('profil', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white font-mono" />
+            <input id="prof-nspp" type="text" value="${escapeHtml(m.nspp)}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.nspp=this.value; markFormDirty('profil', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 ${roCls} font-mono" />
           </div>
           <div>
             <label for="prof-npsn" class="block font-semibold text-[#0f4c3a] mb-1">NPSN</label>
-            <input id="prof-npsn" type="text" value="${escapeHtml(m.npsn)}" oninput="state.pesantren.npsn=this.value; markFormDirty('profil', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white font-mono" />
+            <input id="prof-npsn" type="text" value="${escapeHtml(m.npsn)}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.npsn=this.value; markFormDirty('profil', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 ${roCls} font-mono" />
           </div>
           <div>
             <label for="prof-kepala" class="block font-semibold text-[#0f4c3a] mb-1">Pimpinan / Kepala (Latin)</label>
-            <input id="prof-kepala" type="text" value="${escapeHtml(m.kepala)}" oninput="state.pesantren.kepala=this.value; markFormDirty('profil', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white" />
+            <input id="prof-kepala" type="text" value="${escapeHtml(m.kepala)}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.kepala=this.value; markFormDirty('profil', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 ${roCls}" />
           </div>
           <div>
             <label for="prof-kepala-arab" class="block font-semibold text-[#0f4c3a] mb-1">Pimpinan / Kepala (Bahasa Arab)</label>
-            <input id="prof-kepala-arab" type="text" dir="rtl" value="${escapeHtml(m.kepalaArab)}" oninput="state.pesantren.kepalaArab=this.value; markFormDirty('profil', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white arabic-font text-base" />
+            <input id="prof-kepala-arab" type="text" dir="rtl" value="${escapeHtml(m.kepalaArab)}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.kepalaArab=this.value; markFormDirty('profil', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 ${roCls} arabic-font text-base" />
           </div>
           <div>
             <label for="prof-kota-arab" class="block font-semibold text-[#0f4c3a] mb-1">Tempat Penetapan (Arab)</label>
-            <input id="prof-kota-arab" type="text" dir="rtl" value="${escapeHtml(m.kotaArab)}" oninput="state.pesantren.kotaArab=this.value; markFormDirty('profil', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white arabic-font text-base" />
+            <input id="prof-kota-arab" type="text" dir="rtl" value="${escapeHtml(m.kotaArab)}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.kotaArab=this.value; markFormDirty('profil', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 ${roCls} arabic-font text-base" />
           </div>
           <div>
             <label for="prof-tanggal-arab" class="block font-semibold text-[#0f4c3a] mb-1">Tanggal Penetapan Rapor (Arab)</label>
-            <input id="prof-tanggal-arab" type="text" dir="rtl" value="${escapeHtml(m.tanggalArab)}" oninput="state.pesantren.tanggalArab=this.value; markFormDirty('profil', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white arabic-font text-base" />
+            <input id="prof-tanggal-arab" type="text" dir="rtl" value="${escapeHtml(m.tanggalArab)}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.tanggalArab=this.value; markFormDirty('profil', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 ${roCls} arabic-font text-base" />
           </div>
         </div>
         <div class="pt-2 flex flex-wrap items-center gap-3">
-          <button type="button" onclick="saveProfilFromForm()" class="min-h-[40px] px-5 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm transition">Simpan Profil</button>
+          ${isViewer
+            ? `<button type="button" disabled class="min-h-[40px] px-5 py-2 rounded-lg bg-[#0f4c3a] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm opacity-50 cursor-not-allowed">Simpan Profil (Hanya Lihat)</button>`
+            : `<button type="button" onclick="saveProfilFromForm()" class="min-h-[40px] px-5 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm transition">Simpan Profil</button>`}
         </div>
       </div>
     </div>
@@ -250,6 +257,7 @@ function renderProfilPesantren() {
 }
 
 async function saveProfilFromForm() {
+  if (guardViewerWrite()) return;
   const m = state.pesantren;
   if (!String(m.nama || '').trim() || !String(m.namaArab || '').trim()) {
     showToast('Nama Pesantren (Latin & Arab) tidak boleh kosong');
@@ -281,6 +289,7 @@ async function saveProfilFromForm() {
 function handleLogoUpload(e) {
   const file = e.target.files[0];
   e.target.value = '';
+  if (guardViewerWrite()) return;
   if (!file) return;
   if (file.size > 5 * 1024 * 1024) { showToast('Ukuran gambar maksimal 5 MB'); return; }
   const reader = new FileReader();
@@ -377,6 +386,7 @@ function onTanggalRaporIsoChange(isoVal) {
 function handleWatermarkUpload(e) {
   const file = e.target.files[0];
   e.target.value = '';
+  if (guardViewerWrite()) return;
   if (!file) return;
   if (file.size > 5 * 1024 * 1024) { showToast('Ukuran gambar maksimal 5 MB'); return; }
   const reader = new FileReader();
@@ -520,6 +530,9 @@ function resetPredikatDefaults() {
 
 function renderLembagaPengaturan() {
   const m = state.pesantren;
+  const isViewer = isViewerRole();
+  const disAttr = isViewer ? 'disabled' : '';
+  const roAttr = isViewer ? 'readonly' : '';
   const wmType = m.watermarkType || 'logo';
   const wmOpacity = Number(m.watermarkOpacity ?? 0.08);
   const wmColor = m.watermarkColor || 'color';
@@ -531,7 +544,7 @@ function renderLembagaPengaturan() {
   const predErr = validatePredikatTiersClient(predTiers, activeKkm);
 
   return `
-    ${renderPageHeader('Pengaturan Lembaga', 'Kelola tahun pelajaran aktif, KKM & rentang predikat, tanggal rapor, serta watermark A4.', renderDirtyBadge('pengaturan'))}
+    ${renderPageHeader('Pengaturan Lembaga', 'Kelola tahun pelajaran aktif, KKM & rentang predikat, tanggal rapor, serta watermark A4.', isViewer ? '' : renderDirtyBadge('pengaturan'))}
     <div class="grid lg:grid-cols-[8fr_5fr] gap-5 items-start">
       <!-- LEFT COLUMN: FORM PENGATURAN -->
       <div class="rdp-card p-5 space-y-5 text-sm">
@@ -541,27 +554,27 @@ function renderLembagaPengaturan() {
           <div>
             <label for="set-tahun" class="block font-semibold text-[#0f4c3a] mb-1 text-xs">Tahun Pelajaran Aktif</label>
             <div class="flex items-center gap-2">
-              <select id="set-tahun" onchange="markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white text-sm">
+              <select id="set-tahun" ${disAttr} onchange="markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white text-sm disabled:bg-slate-100 disabled:text-slate-600">
                 ${getAcademicYearOptions([m.tahun]).map(y => `<option value="${escapeHtml(y)}" ${m.tahun === y ? 'selected' : ''}>${escapeHtml(y)}</option>`).join('')}
               </select>
-              <button type="button" onclick="addCustomAcademicYear()" title="Tambah opsi tahun pelajaran baru" class="min-h-[38px] px-3 py-2 rounded-lg border border-[#136048] text-[#136048] hover:bg-[#136048] hover:text-white text-xs font-semibold whitespace-nowrap transition">+ Tambah</button>
+              ${isViewer ? '' : `<button type="button" onclick="addCustomAcademicYear()" title="Tambah opsi tahun pelajaran baru" class="min-h-[38px] px-3 py-2 rounded-lg border border-[#136048] text-[#136048] hover:bg-[#136048] hover:text-white text-xs font-semibold whitespace-nowrap transition">+ Tambah</button>`}
             </div>
             <span class="text-xs text-slate-500 mt-1 block">Klik "Simpan Pengaturan" untuk menerapkan perubahan tahun/semester.</span>
           </div>
           <div>
             <label for="set-semester" class="block font-semibold text-[#0f4c3a] mb-1 text-xs">Semester Aktif</label>
-            <select id="set-semester" onchange="markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white text-sm">
+            <select id="set-semester" ${disAttr} onchange="markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white text-sm disabled:bg-slate-100 disabled:text-slate-600">
               <option value="Ganjil" ${m.semester==='Ganjil'?'selected':''}>Ganjil</option>
               <option value="Genap" ${m.semester==='Genap'?'selected':''}>Genap</option>
             </select>
           </div>
           <div>
             <label for="set-kurikulum" class="block font-semibold text-[#0f4c3a] mb-1 text-xs">Sistem Kurikulum</label>
-            <input id="set-kurikulum" type="text" value="${escapeHtml(m.kurikulum)}" oninput="state.pesantren.kurikulum=this.value; markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white text-sm" />
+            <input id="set-kurikulum" type="text" value="${escapeHtml(m.kurikulum)}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.kurikulum=this.value; markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 ${isViewer ? 'bg-slate-50 text-slate-600' : 'bg-white'} text-sm" />
           </div>
           <div>
             <label for="set-kkm-default" class="block font-semibold text-[#0f4c3a] mb-1 text-xs">KKM Default</label>
-            <input id="set-kkm-default" type="number" min="0" max="100" value="${activeKkm}" oninput="onKkmDefaultChange(this.value, false); markFormDirty('pengaturan', true)" onchange="onKkmDefaultChange(this.value, true); markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white font-semibold tabular-nums text-sm" />
+            <input id="set-kkm-default" type="number" min="0" max="100" value="${activeKkm}" ${disAttr} oninput="if(!isViewerRole()){onKkmDefaultChange(this.value, false); markFormDirty('pengaturan', true)}" onchange="if(!isViewerRole()){onKkmDefaultChange(this.value, true); markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white disabled:bg-slate-100 disabled:text-slate-600 font-semibold tabular-nums text-sm" />
             <span class="text-xs text-slate-500 mt-1 block">Mengubah KKM otomatis menyesuaikan rentang predikat berbasis KKM.</span>
           </div>
         </div>
@@ -573,10 +586,12 @@ function renderLembagaPengaturan() {
               <h3 class="font-bold text-xs text-[#0f4c3a] uppercase tracking-wider">1. Pengaturan Range &amp; Nama Predikat Nilai (Berbasis KKM)</h3>
               <div class="text-xs text-slate-500 mt-0.5">4 tingkat tuntas (&ge; KKM) + 1 tingkat belum tuntas (&lt; KKM). Nilai &amp; predikat di bawah KKM otomatis dicetak merah di Rapor.</div>
             </div>
-            <div class="flex flex-wrap gap-1.5 text-xs">
-              <button type="button" onclick="recalculatePredikatFromKkm(); markFormDirty('pengaturan', true)" class="px-2.5 py-1.5 rounded-lg border border-[#136048] text-[#0f4c3a] bg-white hover:bg-emerald-50 font-semibold">Hitung Otomatis dari KKM</button>
-              <button type="button" onclick="resetPredikatDefaults(); markFormDirty('pengaturan', true)" class="px-2.5 py-1.5 rounded-lg border border-[#e7dcc3] text-slate-700 bg-white hover:bg-slate-100 font-semibold">Reset Default</button>
-            </div>
+            ${isViewer ? '' : `
+              <div class="flex flex-wrap gap-1.5 text-xs">
+                <button type="button" onclick="recalculatePredikatFromKkm(); markFormDirty('pengaturan', true)" class="px-2.5 py-1.5 rounded-lg border border-[#136048] text-[#0f4c3a] bg-white hover:bg-emerald-50 font-semibold">Hitung Otomatis dari KKM</button>
+                <button type="button" onclick="resetPredikatDefaults(); markFormDirty('pengaturan', true)" class="px-2.5 py-1.5 rounded-lg border border-[#e7dcc3] text-slate-700 bg-white hover:bg-slate-100 font-semibold">Reset Default</button>
+              </div>
+            `}
           </div>
 
           <div class="overflow-x-auto bg-[#fbf8f1] p-3 rounded-lg border border-[#e7dcc3]">
@@ -608,13 +623,13 @@ function renderLembagaPengaturan() {
                           ? '<span class="inline-block px-2.5 py-1 rounded bg-slate-100 border border-slate-200 font-mono text-slate-500">0 (&lt; KKM)</span>'
                           : isKkmTier
                             ? `<span id="pred-min-3" class="inline-block px-2.5 py-1 rounded bg-emerald-50 border border-emerald-200 font-mono font-bold text-[#0f4c3a]">${activeKkm}</span>`
-                            : `<input id="pred-min-${idx}" aria-label="Batas minimal predikat ${escapeHtml(tier.key)}" type="number" min="0" max="100" value="${escapeHtml(tier.min)}" oninput="onPredikatMinChange(${idx}, this.value); markFormDirty('pengaturan', true)" class="w-20 border border-[#e7dcc3] rounded-lg px-2 py-1 bg-white text-center font-mono font-bold tabular-nums" />`}
+                            : `<input id="pred-min-${idx}" aria-label="Batas minimal predikat ${escapeHtml(tier.key)}" type="number" min="0" max="100" value="${escapeHtml(tier.min)}" ${disAttr} oninput="if(!isViewerRole()){onPredikatMinChange(${idx}, this.value); markFormDirty('pengaturan', true)}" class="w-20 border border-[#e7dcc3] rounded-lg px-2 py-1 bg-white disabled:bg-slate-100 text-center font-mono font-bold tabular-nums" />`}
                       </td>
                       <td class="py-2 px-2 text-center">
                         <span id="pred-range-${idx}" class="inline-block px-2.5 py-1 rounded border font-mono font-bold tabular-nums ${isFailTier ? 'bg-rose-50 border-rose-200 text-[#d90000]' : 'bg-white border-[#e7dcc3] text-[#0f4c3a]'}">${escapeHtml(rangeLabel)}</span>
                       </td>
                       <td class="py-2 px-2">
-                        <input id="pred-label-${idx}" aria-label="Nama predikat ${escapeHtml(tier.key)}" type="text" dir="rtl" maxlength="40" value="${escapeHtml(tier.label)}" oninput="onPredikatLabelChange(${idx}, this.value); markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1 bg-white arabic-font text-base font-bold ${isFailTier ? 'text-[#d90000]' : 'text-slate-900'}" />
+                        <input id="pred-label-${idx}" aria-label="Nama predikat ${escapeHtml(tier.key)}" type="text" dir="rtl" maxlength="40" value="${escapeHtml(tier.label)}" ${roAttr} oninput="if(!isViewerRole()){onPredikatLabelChange(${idx}, this.value); markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1 ${isViewer ? 'bg-slate-50' : 'bg-white'} arabic-font text-base font-bold ${isFailTier ? 'text-[#d90000]' : 'text-slate-900'}" />
                       </td>
                     </tr>
                   `;
@@ -631,16 +646,16 @@ function renderLembagaPengaturan() {
           <div class="grid sm:grid-cols-3 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3]">
             <div>
               <label for="set-tanggal-iso" class="block font-semibold text-[#0f4c3a] mb-1 text-xs">Pilih Tanggal (Kalender)</label>
-              <input id="set-tanggal-iso" type="date" value="${escapeHtml(m.tanggalIso || '2025-12-20')}" onchange="onTanggalRaporIsoChange(this.value); markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white text-xs" />
+              <input id="set-tanggal-iso" type="date" value="${escapeHtml(m.tanggalIso || '2025-12-20')}" ${disAttr} onchange="if(!isViewerRole()){onTanggalRaporIsoChange(this.value); markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white disabled:bg-slate-100 text-xs" />
               <span class="text-xs text-slate-500 mt-1 block">Otomatis mengisi tanggal Arab di samping</span>
             </div>
             <div>
               <label for="input-tanggal-arab" class="block font-semibold text-[#0f4c3a] mb-1 text-xs">Tanggal Rapor (Teks Arab di Rapor)</label>
-              <input id="input-tanggal-arab" type="text" dir="rtl" value="${escapeHtml(m.tanggalArab || '')}" oninput="state.pesantren.tanggalArab=this.value; markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white arabic-font text-base" />
+              <input id="input-tanggal-arab" type="text" dir="rtl" value="${escapeHtml(m.tanggalArab || '')}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.tanggalArab=this.value; markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 ${isViewer ? 'bg-slate-50' : 'bg-white'} arabic-font text-base" />
             </div>
             <div>
               <label for="set-kota-arab" class="block font-semibold text-[#0f4c3a] mb-1 text-xs">Tempat Penetapan (Arab)</label>
-              <input id="set-kota-arab" type="text" dir="rtl" value="${escapeHtml(m.kotaArab || '')}" oninput="state.pesantren.kotaArab=this.value; markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white arabic-font text-base" />
+              <input id="set-kota-arab" type="text" dir="rtl" value="${escapeHtml(m.kotaArab || '')}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.kotaArab=this.value; markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 ${isViewer ? 'bg-slate-50' : 'bg-white'} arabic-font text-base" />
             </div>
           </div>
         </div>
@@ -651,7 +666,7 @@ function renderLembagaPengaturan() {
           <div class="grid sm:grid-cols-2 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
             <div>
               <label for="set-wm-type" class="block font-semibold text-[#0f4c3a] mb-1">Mode Watermark pada Rapor</label>
-              <select id="set-wm-type" onchange="state.pesantren.watermarkType=this.value; refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white font-semibold">
+              <select id="set-wm-type" ${disAttr} onchange="if(!isViewerRole()){state.pesantren.watermarkType=this.value; refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white disabled:bg-slate-100 font-semibold">
                 <option value="logo" ${wmType === 'logo' ? 'selected' : ''}>Gunakan Logo Pesantren</option>
                 <option value="image" ${wmType === 'image' ? 'selected' : ''}>Gunakan Gambar Watermark Khusus</option>
                 <option value="text" ${wmType === 'text' ? 'selected' : ''}>Gunakan Teks Watermark (Berulang)</option>
@@ -660,7 +675,7 @@ function renderLembagaPengaturan() {
             </div>
             <div>
               <label for="set-wm-opacity" class="block font-semibold text-[#0f4c3a] mb-1">Ketebalan / Opacity Watermark</label>
-              <select id="set-wm-opacity" onchange="state.pesantren.watermarkOpacity=Number(this.value); refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white">
+              <select id="set-wm-opacity" ${disAttr} onchange="if(!isViewerRole()){state.pesantren.watermarkOpacity=Number(this.value); refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white disabled:bg-slate-100">
                 <option value="0.05" ${wmOpacity === 0.05 ? 'selected' : ''}>5% (Sangat Tipis)</option>
                 <option value="0.08" ${wmOpacity === 0.08 ? 'selected' : ''}>8% (Standar Elegan)</option>
                 <option value="0.12" ${wmOpacity === 0.12 ? 'selected' : ''}>12% (Sedang)</option>
@@ -670,7 +685,7 @@ function renderLembagaPengaturan() {
             </div>
             <div>
               <label for="set-wm-color" class="block font-semibold text-[#0f4c3a] mb-1">Warna Watermark (Warna / Grayscale)</label>
-              <select id="set-wm-color" onchange="state.pesantren.watermarkColor=this.value; refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white font-semibold">
+              <select id="set-wm-color" ${disAttr} onchange="if(!isViewerRole()){state.pesantren.watermarkColor=this.value; refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white disabled:bg-slate-100 font-semibold">
                 <option value="color" ${wmColor === 'color' ? 'selected' : ''}>Warna Asli (Color)</option>
                 <option value="grayscale" ${wmColor === 'grayscale' ? 'selected' : ''}>Hitam Putih (Grayscale)</option>
               </select>
@@ -681,16 +696,16 @@ function renderLembagaPengaturan() {
                 <span id="wm-size-label" class="font-mono font-bold text-[#0f4c3a]">${wmSize} px</span>
               </div>
               <div class="flex items-center gap-2">
-                <button type="button" onclick="adjustWatermarkSize(-20); markFormDirty('pengaturan', true)" class="px-2.5 py-1 rounded-lg border border-[#e7dcc3] bg-white hover:bg-slate-100 font-bold text-slate-700" aria-label="Perkecil ukuran logo watermark" title="Perkecil">−</button>
-                <input id="wm-size-range" type="range" min="100" max="560" step="10" value="${wmSize}"
-                  oninput="state.pesantren.watermarkSize=Number(this.value); document.getElementById('wm-size-label').textContent=this.value+' px'; refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)"
-                  class="w-full accent-[#136048] cursor-pointer" />
-                <button type="button" onclick="adjustWatermarkSize(20); markFormDirty('pengaturan', true)" class="px-2.5 py-1 rounded-lg border border-[#e7dcc3] bg-white hover:bg-slate-100 font-bold text-slate-700" aria-label="Perbesar ukuran logo watermark" title="Perbesar">+</button>
+                <button type="button" ${disAttr} onclick="adjustWatermarkSize(-20); markFormDirty('pengaturan', true)" class="px-2.5 py-1 rounded-lg border border-[#e7dcc3] bg-white hover:bg-slate-100 font-bold text-slate-700 disabled:opacity-40" aria-label="Perkecil ukuran logo watermark" title="Perkecil">−</button>
+                <input id="wm-size-range" type="range" min="100" max="560" step="10" value="${wmSize}" ${disAttr}
+                  oninput="if(!isViewerRole()){state.pesantren.watermarkSize=Number(this.value); document.getElementById('wm-size-label').textContent=this.value+' px'; refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)}"
+                  class="w-full accent-[#136048] cursor-pointer disabled:cursor-not-allowed" />
+                <button type="button" ${disAttr} onclick="adjustWatermarkSize(20); markFormDirty('pengaturan', true)" class="px-2.5 py-1 rounded-lg border border-[#e7dcc3] bg-white hover:bg-slate-100 font-bold text-slate-700 disabled:opacity-40" aria-label="Perbesar ukuran logo watermark" title="Perbesar">+</button>
               </div>
             </div>
             <div>
               <label for="set-wm-text" class="block font-semibold text-[#0f4c3a] mb-1">Teks Watermark Berulang (Mode Teks)</label>
-              <input id="set-wm-text" type="text" placeholder="${escapeHtml(m.namaArab)}" value="${escapeHtml(m.watermarkText || '')}" oninput="state.pesantren.watermarkText=this.value; refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white" />
+              <input id="set-wm-text" type="text" placeholder="${escapeHtml(m.namaArab)}" value="${escapeHtml(m.watermarkText || '')}" ${roAttr} oninput="if(!isViewerRole()){state.pesantren.watermarkText=this.value; refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 ${isViewer ? 'bg-slate-50' : 'bg-white'}" />
             </div>
             <div>
               <div class="flex items-center justify-between mb-1">
@@ -698,11 +713,11 @@ function renderLembagaPengaturan() {
                 <span id="wm-font-label" class="font-mono font-bold text-[#0f4c3a]">${wmFontSize} px</span>
               </div>
               <div class="flex items-center gap-2">
-                <button type="button" onclick="adjustWatermarkFontSize(-2); markFormDirty('pengaturan', true)" class="px-2.5 py-1 rounded-lg border border-[#e7dcc3] bg-white hover:bg-slate-100 font-bold text-slate-700" aria-label="Perkecil huruf teks watermark" title="Perkecil Huruf">−</button>
-                <input id="wm-font-range" type="range" min="12" max="64" step="2" value="${wmFontSize}"
-                  oninput="state.pesantren.watermarkFontSize=Number(this.value); document.getElementById('wm-font-label').textContent=this.value+' px'; refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)"
-                  class="w-full accent-[#136048] cursor-pointer" />
-                <button type="button" onclick="adjustWatermarkFontSize(2); markFormDirty('pengaturan', true)" class="px-2.5 py-1 rounded-lg border border-[#e7dcc3] bg-white hover:bg-slate-100 font-bold text-slate-700" aria-label="Perbesar huruf teks watermark" title="Perbesar Huruf">+</button>
+                <button type="button" ${disAttr} onclick="adjustWatermarkFontSize(-2); markFormDirty('pengaturan', true)" class="px-2.5 py-1 rounded-lg border border-[#e7dcc3] bg-white hover:bg-slate-100 font-bold text-slate-700 disabled:opacity-40" aria-label="Perkecil huruf teks watermark" title="Perkecil Huruf">−</button>
+                <input id="wm-font-range" type="range" min="12" max="64" step="2" value="${wmFontSize}" ${disAttr}
+                  oninput="if(!isViewerRole()){state.pesantren.watermarkFontSize=Number(this.value); document.getElementById('wm-font-label').textContent=this.value+' px'; refreshA4WatermarkPreview(); markFormDirty('pengaturan', true)}"
+                  class="w-full accent-[#136048] cursor-pointer disabled:cursor-not-allowed" />
+                <button type="button" ${disAttr} onclick="adjustWatermarkFontSize(2); markFormDirty('pengaturan', true)" class="px-2.5 py-1 rounded-lg border border-[#e7dcc3] bg-white hover:bg-slate-100 font-bold text-slate-700 disabled:opacity-40" aria-label="Perbesar huruf teks watermark" title="Perbesar Huruf">+</button>
               </div>
             </div>
             <div class="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -717,21 +732,25 @@ function renderLembagaPengaturan() {
                   <div class="text-xs text-slate-500">${m.watermarkDataUrl ? 'Menggunakan gambar watermark khusus' : 'Saat ini mengikuti Logo Pesantren'}</div>
                 </div>
               </div>
-              <div class="flex items-center gap-2">
-                <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">
-                  Upload Watermark (.png/.jpg)
-                  <input type="file" aria-label="Upload gambar watermark" accept="image/png,image/jpeg,image/webp,image/gif" onchange="handleWatermarkUpload(event)" class="hidden" />
-                </label>
-                ${m.watermarkDataUrl ? `
-                  <button type="button" onclick="savePesantrenPartial({watermarkDataUrl:null,watermarkType:'logo'}).then(r => { if (r && r.ok) { state.pesantren.watermarkDataUrl=null; state.pesantren.watermarkType='logo'; state._mediaStamp=computeLocalMediaStamp(state.pesantren); renderPage(); showToast('Watermark khusus dihapus'); } })" class="px-2.5 py-1.5 rounded-lg bg-rose-100 text-rose-700 font-semibold">Hapus</button>
-                ` : ''}
-              </div>
+              ${isViewer ? '' : `
+                <div class="flex items-center gap-2">
+                  <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">
+                    Upload Watermark (.png/.jpg)
+                    <input type="file" aria-label="Upload gambar watermark" accept="image/png,image/jpeg,image/webp,image/gif" onchange="handleWatermarkUpload(event)" class="hidden" />
+                  </label>
+                  ${m.watermarkDataUrl ? `
+                    <button type="button" onclick="savePesantrenPartial({watermarkDataUrl:null,watermarkType:'logo'}).then(r => { if (r && r.ok) { state.pesantren.watermarkDataUrl=null; state.pesantren.watermarkType='logo'; state._mediaStamp=computeLocalMediaStamp(state.pesantren); renderPage(); showToast('Watermark khusus dihapus'); } })" class="px-2.5 py-1.5 rounded-lg bg-rose-100 text-rose-700 font-semibold">Hapus</button>
+                  ` : ''}
+                </div>
+              `}
             </div>
           </div>
         </div>
 
         <div class="pt-2 flex flex-wrap items-center gap-3">
-          <button type="button" onclick="savePengaturanFromForm()" class="min-h-[42px] px-5 py-2.5 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] text-sm font-bold shadow-sm transition">Simpan Pengaturan</button>
+          ${isViewer
+            ? `<button type="button" disabled class="min-h-[42px] px-5 py-2.5 rounded-lg bg-[#0f4c3a] text-[#f3e3b0] border-b-2 border-[#c9a227] text-sm font-bold shadow-sm opacity-50 cursor-not-allowed">Simpan Pengaturan (Hanya Lihat)</button>`
+            : `<button type="button" onclick="savePengaturanFromForm()" class="min-h-[42px] px-5 py-2.5 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] text-sm font-bold shadow-sm transition">Simpan Pengaturan</button>`}
         </div>
       </div>
 

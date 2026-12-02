@@ -1,5 +1,6 @@
 // ===================== KELAS -> WALI KELAS =====================
 async function savePengaturanFromForm() {
+  if (guardViewerWrite()) return;
   const m = state.pesantren;
   const activeKkm = getActiveKkm();
   const draftTiers = ensureDraftPredikatConfig().map((item, idx) => ({
@@ -55,6 +56,7 @@ function renderLembagaKelas() {
   const defaultFromTahun = (prevYear && yearOptions.includes(prevYear))
     ? prevYear
     : (yearOptions.includes('2026/2027') ? '2026/2027' : (yearOptions[yearOptions.length - 1] || ''));
+  const isViewer = isViewerRole();
   return `
     ${renderPageHeader('Wali Kelas & Rombel', `Kelola daftar kelas dan penetapan wali kelas untuk Tahun Pelajaran ${escapeHtml(activeTahun)}.`)}
     <div class="rdp-card p-5 space-y-4">
@@ -63,38 +65,42 @@ function renderLembagaKelas() {
           <h2 class="font-bold text-sm text-[#0f4c3a]">Daftar Kelas (${escapeHtml(activeTahun)})</h2>
           <p class="text-xs text-slate-500">Tingkat 7 = السابع, 8 = الثامن, 9 = التاسع.</p>
         </div>
-        <div class="flex flex-wrap items-center gap-2 text-xs bg-[#fbf8f1] border border-[#e7dcc3] rounded-lg px-2.5 py-1.5">
-          <label for="copy-cls-from-tahun" class="font-semibold text-[#0f4c3a]">Salin Kelas dari Tahun:</label>
-          <select id="copy-cls-from-tahun" class="border border-[#e7dcc3] rounded-lg px-2 py-1 bg-white">
-            ${yearOptions.map(y => `<option value="${escapeHtml(y)}" ${y === defaultFromTahun ? 'selected' : ''}>${escapeHtml(y)}</option>`).join('')}
-          </select>
-          <button type="button" onclick="copyClassesFromYear()" class="px-2.5 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">Salin Daftar Kelas</button>
-        </div>
+        ${isViewer ? '<span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-semibold">Mode Viewer (Hanya Lihat)</span>' : `
+          <div class="flex flex-wrap items-center gap-2 text-xs bg-[#fbf8f1] border border-[#e7dcc3] rounded-lg px-2.5 py-1.5">
+            <label for="copy-cls-from-tahun" class="font-semibold text-[#0f4c3a]">Salin Kelas dari Tahun:</label>
+            <select id="copy-cls-from-tahun" class="border border-[#e7dcc3] rounded-lg px-2 py-1 bg-white">
+              ${yearOptions.map(y => `<option value="${escapeHtml(y)}" ${y === defaultFromTahun ? 'selected' : ''}>${escapeHtml(y)}</option>`).join('')}
+            </select>
+            <button type="button" onclick="copyClassesFromYear()" class="px-2.5 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">Salin Daftar Kelas</button>
+          </div>
+        `}
       </div>
-      <form onsubmit="addClass(event)" class="grid sm:grid-cols-4 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
-        <div>
-          <label for="new-cls-tingkat" class="block font-semibold text-[#0f4c3a] mb-1">Tingkat</label>
-          <select id="new-cls-tingkat" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white">
-            <option value="7">7 (السابع)</option>
-            <option value="8">8 (الثامن)</option>
-            <option value="9">9 (التاسع)</option>
-          </select>
-        </div>
-        <div>
-          <label for="new-cls-kode" class="block font-semibold text-[#0f4c3a] mb-1">Nama / Kode Kelas</label>
-          <input id="new-cls-kode" type="text" required placeholder="Contoh: VII.C" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white" />
-        </div>
-        <div>
-          <label for="new-cls-wali" class="block font-semibold text-[#0f4c3a] mb-1">Wali Kelas</label>
-          <select id="new-cls-wali" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white">
-            <option value="">- Pilih Wali Kelas -</option>
-            ${sortByLabel(getActiveTeachers(), t => t.nama).map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.nama)}</option>`).join('')}
-          </select>
-        </div>
-        <div class="flex items-end">
-          <button type="submit" class="w-full py-2 px-3 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">+ Tambah Kelas</button>
-        </div>
-      </form>
+      ${isViewer ? '' : `
+        <form onsubmit="addClass(event)" class="grid sm:grid-cols-4 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
+          <div>
+            <label for="new-cls-tingkat" class="block font-semibold text-[#0f4c3a] mb-1">Tingkat</label>
+            <select id="new-cls-tingkat" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white">
+              <option value="7">7 (السابع)</option>
+              <option value="8">8 (الثامن)</option>
+              <option value="9">9 (التاسع)</option>
+            </select>
+          </div>
+          <div>
+            <label for="new-cls-kode" class="block font-semibold text-[#0f4c3a] mb-1">Nama / Kode Kelas</label>
+            <input id="new-cls-kode" type="text" required placeholder="Contoh: VII.C" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white" />
+          </div>
+          <div>
+            <label for="new-cls-wali" class="block font-semibold text-[#0f4c3a] mb-1">Wali Kelas</label>
+            <select id="new-cls-wali" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white">
+              <option value="">- Pilih Wali Kelas -</option>
+              ${sortByLabel(getActiveTeachers(), t => t.nama).map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.nama)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="flex items-end">
+            <button type="submit" class="w-full py-2 px-3 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">+ Tambah Kelas</button>
+          </div>
+        </form>
+      `}
       <div class="rdp-table-wrap rounded-lg border border-[#e7dcc3]">
       <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
         <thead><tr class="bg-[#fbf8f1] border-b border-[#e7dcc3] font-bold text-[#0f4c3a]"><th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center w-10">No</th><th class="px-3 py-2.5 border-r border-[#e7dcc3]">Kelas</th><th class="px-3 py-2.5 border-r border-[#e7dcc3]">Nama Arab (الصف)</th><th class="px-3 py-2.5 border-r border-[#e7dcc3]">Wali Kelas</th><th class="px-3 py-2.5 text-center">Aksi</th></tr></thead>
@@ -107,12 +113,12 @@ function renderLembagaKelas() {
                 <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold">Kelas ${escapeHtml(c.kode)}</td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3] arabic-font text-base">${escapeHtml(toArabicKelas(c.kode))}</td>
                 <td class="px-3 py-1.5 border-r border-[#e7dcc3]">
-                  <select aria-label="Wali kelas ${escapeHtml(c.kode)}" onchange="assignWaliKelas(${c.id}, this.value)" class="w-full border border-[#e7dcc3] rounded-lg px-2 py-1 bg-white text-xs">
+                  <select aria-label="Wali kelas ${escapeHtml(c.kode)}" ${isViewer ? 'disabled' : `onchange="assignWaliKelas(${c.id}, this.value)"`} class="w-full border border-[#e7dcc3] rounded-lg px-2 py-1 bg-white disabled:bg-slate-100 disabled:text-slate-600 text-xs">
                     <option value="">- Belum diatur -</option>
                     ${opts.map(t => `<option value="${escapeHtml(t.id)}" ${c.waliId === t.id ? 'selected' : ''}>${escapeHtml(t.nama)}${t.active === false ? ' (Nonaktif)' : ''}</option>`).join('')}
                   </select>
                 </td>
-                <td class="px-3 py-2 text-center"><button type="button" onclick="deleteClass(${c.id})" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold">Hapus</button></td>
+                <td class="px-3 py-2 text-center">${isViewer ? '<span class="text-slate-400 italic">Hanya Lihat</span>' : `<button type="button" onclick="deleteClass(${c.id})" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold">Hapus</button>`}</td>
               </tr>
             `;
           }).join('')}
@@ -124,6 +130,7 @@ function renderLembagaKelas() {
 }
 
 async function copyClassesFromYear() {
+  if (guardViewerWrite()) return;
   const sel = document.getElementById('copy-cls-from-tahun');
   const fromTahun = sel ? sel.value : '';
   if (!fromTahun) return;
@@ -138,6 +145,7 @@ async function copyClassesFromYear() {
 }
 
 async function assignWaliKelas(classId, teacherId) {
+  if (guardViewerWrite()) { renderPage(); return; }
   const cls = state.classes.find(c => c.id === classId);
   if (!cls) return;
   const res = await apiCall('PUT', `/api/classes/${classId}/wali`, { waliId: teacherId || null });
@@ -168,6 +176,7 @@ async function assignWaliKelas(classId, teacherId) {
 }
 
 async function deleteClass(classId) {
+  if (guardViewerWrite()) return;
   const cls = state.classes.find(c => c.id === classId);
   if (!cls) return;
   const ok = await openConfirmModal({
@@ -195,6 +204,7 @@ async function deleteClass(classId) {
 
 async function addClass(e) {
   e.preventDefault();
+  if (guardViewerWrite()) return;
   const tingkat = document.getElementById('new-cls-tingkat').value;
   const kode = document.getElementById('new-cls-kode').value.trim();
   if (!kode) { showToast('Kode kelas wajib diisi'); return; }
@@ -316,8 +326,11 @@ function renderPengampuKelas() {
 
 // ===================== GURU -> DATA GURU =====================
 function renderDataGuru() {
+  const isViewer = isViewerRole();
   return `
-    ${renderPageHeader('Data Guru / Ustadz', 'Tambah guru secara manual atau upload Excel (.xlsx/.csv). Akun login otomatis dibuat menggunakan NUPTK & Password.', `
+    ${renderPageHeader('Data Guru / Ustadz', 'Tambah guru secara manual atau upload Excel (.xlsx/.csv). Akun login otomatis dibuat menggunakan NUPTK & Password.', isViewer ? `
+      <button type="button" onclick="downloadTeacherTemplate()" class="px-3 py-2 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 text-xs font-semibold">Template (.xlsx)</button>
+    ` : `
       <button type="button" onclick="document.getElementById('form-add-teacher').classList.toggle('hidden')" class="px-3 py-2 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white text-xs font-semibold">+ Tambah Guru</button>
       <button type="button" onclick="downloadTeacherTemplate()" class="px-3 py-2 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 text-xs font-semibold">Template (.xlsx)</button>
       <label class="cursor-pointer px-3 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] text-xs font-bold">
@@ -326,22 +339,24 @@ function renderDataGuru() {
       </label>
     `)}
     <div class="rdp-card p-5 space-y-4">
-      <form id="form-add-teacher" onsubmit="addTeacher(event)" class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
-        <input id="new-t-nama" aria-label="Nama Lengkap Latin" type="text" required placeholder="Nama Lengkap (Latin)" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
-        <input id="new-t-arab" aria-label="Nama Arab" type="text" dir="rtl" placeholder="الاسم بالعربية (Opsional)" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 arabic-font text-sm bg-white" />
-        <input id="new-t-nuptk" aria-label="NUPTK Username Login" type="text" required placeholder="NUPTK (Username Login)" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 font-mono bg-white" />
-        <input id="new-t-nip" aria-label="NIP Opsional" type="text" placeholder="NIP (Opsional)" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 font-mono bg-white" />
-        <select id="new-t-jk" aria-label="Jenis Kelamin Guru" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white">
-          <option value="L">L (Guru / Ustadz)</option>
-          <option value="P">P (Guru / Ustadzah)</option>
-        </select>
-        <input id="new-t-ttl" aria-label="Tempat dan Tanggal Lahir" type="text" placeholder="Tempat, Tgl Lahir" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
-        <input id="new-t-pend" aria-label="Pendidikan Terakhir" type="text" placeholder="Pendidikan (mis. Sarjana (S1))" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
-        <div class="flex gap-2">
-          <input id="new-t-pass" aria-label="Password Guru" type="password" placeholder="Password (default: guru123)" class="flex-1 min-w-0 border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
-          <button type="submit" class="py-2 px-3 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold whitespace-nowrap">Simpan</button>
-        </div>
-      </form>
+      ${isViewer ? '' : `
+        <form id="form-add-teacher" onsubmit="addTeacher(event)" class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
+          <input id="new-t-nama" aria-label="Nama Lengkap Latin" type="text" required placeholder="Nama Lengkap (Latin)" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
+          <input id="new-t-arab" aria-label="Nama Arab" type="text" dir="rtl" placeholder="الاسم بالعربية (Opsional)" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 arabic-font text-sm bg-white" />
+          <input id="new-t-nuptk" aria-label="NUPTK Username Login" type="text" required placeholder="NUPTK (Username Login)" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 font-mono bg-white" />
+          <input id="new-t-nip" aria-label="NIP Opsional" type="text" placeholder="NIP (Opsional)" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 font-mono bg-white" />
+          <select id="new-t-jk" aria-label="Jenis Kelamin Guru" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white">
+            <option value="L">L (Guru / Ustadz)</option>
+            <option value="P">P (Guru / Ustadzah)</option>
+          </select>
+          <input id="new-t-ttl" aria-label="Tempat dan Tanggal Lahir" type="text" placeholder="Tempat, Tgl Lahir" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
+          <input id="new-t-pend" aria-label="Pendidikan Terakhir" type="text" placeholder="Pendidikan (mis. Sarjana (S1))" class="border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
+          <div class="flex gap-2">
+            <input id="new-t-pass" aria-label="Password Guru" type="password" placeholder="Password (default: guru123)" class="flex-1 min-w-0 border border-[#e7dcc3] rounded-lg px-2.5 py-2 bg-white" />
+            <button type="submit" class="py-2 px-3 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold whitespace-nowrap">Simpan</button>
+          </div>
+        </form>
+      `}
 
       <div class="rdp-table-wrap rounded-lg border border-[#e7dcc3]">
         <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
@@ -369,7 +384,7 @@ function renderDataGuru() {
                 <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono text-slate-600">${escapeHtml(t.nip || '-')}</td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(t.nama)}</td>
                 <td class="px-3 py-1 border-r border-[#e7dcc3] text-right arabic-font text-base">
-                  <input type="text" dir="rtl" aria-label="Nama Arab ${escapeHtml(t.nama)}" value="${escapeHtml(t.namaArab || '')}" data-tid="${escapeHtml(t.id)}" onchange="updateTeacher(this.dataset.tid, 'namaArab', this.value)" class="w-full text-right bg-transparent border border-transparent hover:border-[#e7dcc3] focus:border-[#136048] rounded px-1.5 py-0.5" />
+                  <input type="text" dir="rtl" aria-label="Nama Arab ${escapeHtml(t.nama)}" value="${escapeHtml(t.namaArab || '')}" data-tid="${escapeHtml(t.id)}" ${isViewer ? 'readonly' : 'onchange="updateTeacher(this.dataset.tid, \'namaArab\', this.value)"'} class="w-full text-right bg-transparent border border-transparent ${isViewer ? 'cursor-default' : 'hover:border-[#e7dcc3] focus:border-[#136048]'} rounded px-1.5 py-0.5" />
                 </td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3]">${escapeHtml(t.ttl || '-')}</td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3]">${escapeHtml(t.pendidikan || '-')}</td>
@@ -378,8 +393,10 @@ function renderDataGuru() {
                   <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${isAct ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">${isAct ? 'Aktif' : 'Nonaktif'}</span>
                 </td>
                 <td class="px-3 py-2 text-center whitespace-nowrap space-x-1">
-                  <button type="button" data-tid="${escapeHtml(t.id)}" onclick="toggleTeacherActive(this.dataset.tid, ${isAct ? 'false' : 'true'})" class="px-2 py-1 rounded-lg ${isAct ? 'bg-amber-100 hover:bg-amber-200 text-amber-800' : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800'} font-semibold">${isAct ? 'Nonaktifkan' : 'Aktifkan'}</button>
-                  <button type="button" data-tid="${escapeHtml(t.id)}" onclick="deleteTeacher(this.dataset.tid)" class="px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold">Hapus</button>
+                  ${isViewer ? '<span class="text-slate-400 italic">Hanya Lihat</span>' : `
+                    <button type="button" data-tid="${escapeHtml(t.id)}" onclick="toggleTeacherActive(this.dataset.tid, ${isAct ? 'false' : 'true'})" class="px-2 py-1 rounded-lg ${isAct ? 'bg-amber-100 hover:bg-amber-200 text-amber-800' : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800'} font-semibold">${isAct ? 'Nonaktifkan' : 'Aktifkan'}</button>
+                    <button type="button" data-tid="${escapeHtml(t.id)}" onclick="deleteTeacher(this.dataset.tid)" class="px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold">Hapus</button>
+                  `}
                 </td>
               </tr>
               `;
@@ -394,6 +411,7 @@ function renderDataGuru() {
 
 async function addTeacher(e) {
   e.preventDefault();
+  if (guardViewerWrite()) return;
   const nama = document.getElementById('new-t-nama').value.trim();
   const namaArab = document.getElementById('new-t-arab').value.trim() || nama;
   const nuptk = document.getElementById('new-t-nuptk').value.trim();
@@ -428,6 +446,7 @@ async function addTeacher(e) {
 }
 
 async function toggleTeacherActive(id, nextActive) {
+  if (guardViewerWrite()) return;
   const target = state.teachers.find(t => t.id === id);
   if (!target) return;
   const label = nextActive ? 'Aktifkan kembali' : 'Nonaktifkan';
@@ -447,6 +466,7 @@ async function toggleTeacherActive(id, nextActive) {
 }
 
 async function updateTeacher(id, field, val) {
+  if (guardViewerWrite()) { renderPage(); return; }
   const t = state.teachers.find(x => x.id === id);
   if (!t) return;
   const res = await apiCall('PUT', `/api/teachers/${encodeURIComponent(id)}`, { [field]: val });
@@ -459,6 +479,7 @@ async function updateTeacher(id, field, val) {
 }
 
 async function deleteTeacher(id) {
+  if (guardViewerWrite()) return;
   if (state.teachers.length <= 1) { showToast('Minimal 1 guru harus ada'); return; }
   const target = state.teachers.find(t => t.id === id);
   const ok = await openConfirmModal({
@@ -501,6 +522,7 @@ async function handleTeacherUpload(e) {
   const inputEl = e.target;
   const file = inputEl && inputEl.files && inputEl.files[0];
   if (inputEl) inputEl.value = '';
+  if (guardViewerWrite()) return;
   if (!file) return;
   if (file.size > 10 * 1024 * 1024) { showToast('Ukuran file maksimal 10 MB'); return; }
   await ensureXlsxLoaded();
@@ -601,33 +623,36 @@ async function handleTeacherUpload(e) {
 
 // ===================== LEMBAGA -> MATA PELAJARAN (CUSTOMIZABLE) =====================
 function renderMapelSettings() {
+  const isViewer = isViewerRole();
   return `
-    ${renderPageHeader('Mata Pelajaran Rapor Lokal', 'Tambah, ubah jam (الساعات), atau nonaktifkan mata pelajaran. Perubahan otomatis memperbarui Rapor Bahasa Arab & Ledger Excel.')}
+    ${renderPageHeader('Mata Pelajaran Rapor Lokal', 'Tambah, ubah jam (الساعات), atau nonaktifkan mata pelajaran. Perubahan otomatis memperbarui Rapor Bahasa Arab & Ledger Excel.', isViewer ? '<span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-semibold">Mode Viewer (Hanya Lihat)</span>' : '')}
     <div class="rdp-card p-5 space-y-4">
-      <form onsubmit="addSubject(event)" class="grid sm:grid-cols-5 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
-        <div>
-          <label for="new-sub-kelompok" class="block font-semibold text-[#0f4c3a] mb-1">Kelompok</label>
-          <select id="new-sub-kelompok" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white">
-            <option value="umum">العلوم العامة (Umum)</option>
-            <option value="syari">العلوم الشرعية (Syar'i)</option>
-          </select>
-        </div>
-        <div>
-          <label for="new-sub-arab" class="block font-semibold text-[#0f4c3a] mb-1">Nama Mapel (Arab)</label>
-          <input id="new-sub-arab" type="text" dir="rtl" required placeholder="مثال: البلاغة" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white arabic-font text-sm" />
-        </div>
-        <div>
-          <label for="new-sub-id" class="block font-semibold text-[#0f4c3a] mb-1">Nama Mapel (Indonesia)</label>
-          <input id="new-sub-id" type="text" required placeholder="Contoh: Balaghah" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white" />
-        </div>
-        <div>
-          <label for="new-sub-jam" class="block font-semibold text-[#0f4c3a] mb-1">Jam (الساعات)</label>
-          <input id="new-sub-jam" type="number" min="1" max="30" value="2" required class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white tabular-nums" />
-        </div>
-        <div class="flex items-end">
-          <button type="submit" class="w-full py-2 px-3 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">+ Tambah Mapel</button>
-        </div>
-      </form>
+      ${isViewer ? '' : `
+        <form onsubmit="addSubject(event)" class="grid sm:grid-cols-5 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
+          <div>
+            <label for="new-sub-kelompok" class="block font-semibold text-[#0f4c3a] mb-1">Kelompok</label>
+            <select id="new-sub-kelompok" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white">
+              <option value="umum">العلوم العامة (Umum)</option>
+              <option value="syari">العلوم الشرعية (Syar'i)</option>
+            </select>
+          </div>
+          <div>
+            <label for="new-sub-arab" class="block font-semibold text-[#0f4c3a] mb-1">Nama Mapel (Arab)</label>
+            <input id="new-sub-arab" type="text" dir="rtl" required placeholder="مثال: البلاغة" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white arabic-font text-sm" />
+          </div>
+          <div>
+            <label for="new-sub-id" class="block font-semibold text-[#0f4c3a] mb-1">Nama Mapel (Indonesia)</label>
+            <input id="new-sub-id" type="text" required placeholder="Contoh: Balaghah" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white" />
+          </div>
+          <div>
+            <label for="new-sub-jam" class="block font-semibold text-[#0f4c3a] mb-1">Jam (الساعات)</label>
+            <input id="new-sub-jam" type="number" min="1" max="30" value="2" required class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white tabular-nums" />
+          </div>
+          <div class="flex items-end">
+            <button type="submit" class="w-full py-2 px-3 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">+ Tambah Mapel</button>
+          </div>
+        </form>
+      `}
 
       <div class="rdp-table-wrap rounded-lg border border-[#e7dcc3]">
         <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
@@ -654,20 +679,22 @@ function renderMapelSettings() {
                   </span>
                 </td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3] text-right font-bold arabic-font text-base" dir="rtl">
-                  <input type="text" dir="rtl" aria-label="Nama Arab ${escapeHtml(sub.namaId)}" value="${escapeHtml(sub.namaArab)}" onchange="updateSubject(${sub.id}, 'namaArab', this.value)" class="border border-transparent hover:border-[#e7dcc3] focus:border-[#136048] rounded px-2 py-0.5 text-right w-full bg-transparent" />
+                  <input type="text" dir="rtl" aria-label="Nama Arab ${escapeHtml(sub.namaId)}" value="${escapeHtml(sub.namaArab)}" ${isViewer ? 'readonly' : `onchange="updateSubject(${sub.id}, 'namaArab', this.value)"`} class="border border-transparent ${isViewer ? 'cursor-default' : 'hover:border-[#e7dcc3] focus:border-[#136048]'} rounded px-2 py-0.5 text-right w-full bg-transparent" />
                 </td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3]">
-                  <input type="text" aria-label="Nama Indonesia ${escapeHtml(sub.namaId)}" value="${escapeHtml(sub.namaId)}" onchange="updateSubject(${sub.id}, 'namaId', this.value)" class="border border-transparent hover:border-[#e7dcc3] focus:border-[#136048] rounded px-2 py-0.5 w-full bg-transparent" />
+                  <input type="text" aria-label="Nama Indonesia ${escapeHtml(sub.namaId)}" value="${escapeHtml(sub.namaId)}" ${isViewer ? 'readonly' : `onchange="updateSubject(${sub.id}, 'namaId', this.value)"`} class="border border-transparent ${isViewer ? 'cursor-default' : 'hover:border-[#e7dcc3] focus:border-[#136048]'} rounded px-2 py-0.5 w-full bg-transparent" />
                 </td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">
-                  <input type="number" min="1" max="30" aria-label="Jam ${escapeHtml(sub.namaId)}" value="${sub.jam}" onchange="updateSubject(${sub.id}, 'jam', Number(this.value))" class="w-16 border border-[#e7dcc3] rounded-lg px-1.5 py-0.5 text-center bg-white tabular-nums" />
+                  <input type="number" min="1" max="30" aria-label="Jam ${escapeHtml(sub.namaId)}" value="${sub.jam}" ${isViewer ? 'disabled' : `onchange="updateSubject(${sub.id}, 'jam', Number(this.value))"`} class="w-16 border border-[#e7dcc3] rounded-lg px-1.5 py-0.5 text-center bg-white disabled:bg-slate-100 disabled:text-slate-600 tabular-nums" />
                 </td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">
                   <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${isAct ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">${isAct ? 'Aktif' : 'Nonaktif'}</span>
                 </td>
                 <td class="px-3 py-2 text-center whitespace-nowrap space-x-1">
-                  <button type="button" onclick="toggleSubjectActive(${sub.id}, ${isAct ? 'false' : 'true'})" class="px-2 py-1 rounded-lg ${isAct ? 'bg-amber-100 hover:bg-amber-200 text-amber-800' : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800'} font-semibold">${isAct ? 'Nonaktifkan' : 'Aktifkan'}</button>
-                  <button type="button" onclick="deleteSubject(${sub.id})" class="px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold">Hapus</button>
+                  ${isViewer ? '<span class="text-slate-400 italic">Hanya Lihat</span>' : `
+                    <button type="button" onclick="toggleSubjectActive(${sub.id}, ${isAct ? 'false' : 'true'})" class="px-2 py-1 rounded-lg ${isAct ? 'bg-amber-100 hover:bg-amber-200 text-amber-800' : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800'} font-semibold">${isAct ? 'Nonaktifkan' : 'Aktifkan'}</button>
+                    <button type="button" onclick="deleteSubject(${sub.id})" class="px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold">Hapus</button>
+                  `}
                 </td>
               </tr>
               `;
@@ -682,6 +709,7 @@ function renderMapelSettings() {
 
 async function addSubject(e) {
   e.preventDefault();
+  if (guardViewerWrite()) return;
   const kelompok = document.getElementById('new-sub-kelompok').value;
   const namaArab = document.getElementById('new-sub-arab').value.trim();
   const namaId = document.getElementById('new-sub-id').value.trim();
@@ -695,6 +723,7 @@ async function addSubject(e) {
 }
 
 async function toggleSubjectActive(id, nextActive) {
+  if (guardViewerWrite()) return;
   const s = state.subjects.find(x => x.id === id);
   if (!s) return;
   const label = nextActive ? 'Aktifkan kembali' : 'Nonaktifkan';
@@ -713,6 +742,7 @@ async function toggleSubjectActive(id, nextActive) {
 }
 
 async function updateSubject(id, field, val) {
+  if (guardViewerWrite()) { renderPage(); return; }
   const s = state.subjects.find(x => x.id === id);
   if (!s) return;
   let cleanVal = val;
@@ -742,6 +772,7 @@ async function updateSubject(id, field, val) {
 }
 
 async function deleteSubject(id) {
+  if (guardViewerWrite()) return;
   const s = state.subjects.find(x => x.id === id);
   if (!s) return;
   const ok = await openConfirmModal({

@@ -1506,9 +1506,49 @@ const server = http.createServer(async (req, res) => {
         if (parsedKkm === null) return sendJson(res, 400, { error: 'KKM harus angka 0–100' });
         kkm = parsedKkm;
       }
-      const info = db.prepare('INSERT INTO subjects (kelompok, namaArab, namaId, jam, kkm, active) VALUES (?, ?, ?, ?, ?, 1)')
-        .run(kelompok, namaArab, namaId, jam, kkm);
-      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
+      const maxOrderRow = db.prepare('SELECT COALESCE(MAX(COALESCE(sortOrder, id)), 0) AS maxOrder FROM subjects').get();
+      const nextOrder = Number(maxOrderRow?.maxOrder || 0) + 1;
+      const info = db.prepare('INSERT INTO subjects (kelompok, namaArab, namaId, jam, kkm, active, sortOrder) VALUES (?, ?, ?, ?, ?, 1, ?)')
+        .run(kelompok, namaArab, namaId, jam, kkm, nextOrder);
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), sortOrder: nextOrder });
+      return;
+    }
+
+    // Subjects: Custom Sort Reorder
+    if (method === 'PUT' && pathname === '/api/subjects/reorder') {
+      if (!requireRole(req, res, ['admin'])) return;
+      const body = await readJsonBody(req);
+      const rawIds = body.orderedIds;
+      if (!Array.isArray(rawIds) || rawIds.length === 0) {
+        return sendJson(res, 400, { error: 'Daftar urutan mata pelajaran wajib diisi' });
+      }
+      const orderedIds = [];
+      const seen = new Set();
+      for (const item of rawIds) {
+        if (item === null || item === undefined || typeof item === 'boolean' || typeof item === 'object' || String(item).trim() === '') {
+          return sendJson(res, 400, { error: 'ID mata pelajaran tidak valid' });
+        }
+        const num = Number(item);
+        if (!Number.isInteger(num) || num <= 0) {
+          return sendJson(res, 400, { error: 'ID mata pelajaran tidak valid' });
+        }
+        if (seen.has(num)) {
+          return sendJson(res, 400, { error: 'Terdapat ID mata pelajaran duplikat dalam urutan' });
+        }
+        seen.add(num);
+        orderedIds.push(num);
+      }
+      const existingIds = db.prepare('SELECT id FROM subjects ORDER BY COALESCE(sortOrder, id) ASC, id ASC').all().map(r => Number(r.id));
+      const existingSet = new Set(existingIds);
+      if (orderedIds.some(id => !existingSet.has(id))) {
+        return sendJson(res, 400, { error: 'Daftar ID mata pelajaran tidak valid atau sudah tidak ada' });
+      }
+      const finalIds = [...orderedIds, ...existingIds.filter(id => !seen.has(id))];
+      runInTransaction(() => {
+        const stmt = db.prepare('UPDATE subjects SET sortOrder = ? WHERE id = ?');
+        finalIds.forEach((id, idx) => stmt.run(idx + 1, id));
+      });
+      sendJson(res, 200, { ok: true, orderedIds: finalIds });
       return;
     }
 

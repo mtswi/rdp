@@ -105,7 +105,7 @@ const state = {
   page: 'dashboard',
   sidebarCollapsedDesktop: false,
   sidebarOpenMobile: false,
-  openGroups: { lembaga: true, guru: true, siswa: true, rapor: true, kelas_menu: true, walikelas: true, admin_menu: true },
+  openGroups: { lembaga: false, guru: false, siswa: false, rapor: false, kelas_menu: false, walikelas: false, admin_menu: false },
   selectedKelasMengajar: 'IX.B',
   selectedMapelMengajar: 'الرياضيات',
   selectedStudentId: 1,
@@ -258,6 +258,7 @@ function clearClientSessionData(clearDrafts = false) {
   state.activeTeacherId = '';
   state._mediaStamp = null;
   state.dirtyForms = {};
+  state.openGroups = { lembaga: false, guru: false, siswa: false, rapor: false, kelas_menu: false, walikelas: false, admin_menu: false };
   resetPeriodCachedSelections();
   const main = document.getElementById('main-content');
   if (main) main.innerHTML = '';
@@ -369,7 +370,7 @@ function getMissingScoresForStudent(student) {
 }
 
 // ===================== HELPERS =====================
-const RDP_ASSET_VERSION = '4.0.5';
+const RDP_ASSET_VERSION = '4.0.6';
 
 function buildPrintHeadHtml(titleText) {
   const baseOrigin = location.origin || '';

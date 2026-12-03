@@ -622,10 +622,99 @@ async function handleTeacherUpload(e) {
 }
 
 // ===================== LEMBAGA -> MATA PELAJARAN (CUSTOMIZABLE) =====================
+let _subjectDragId = null;
+let _subjectReorderSeq = 0;
+
+async function persistSubjectOrder(focusBtnId = null) {
+  if (guardViewerWrite()) return;
+  state.subjects.forEach((s, i) => { s.sortOrder = i + 1; });
+  renderPage();
+  if (focusBtnId) {
+    const btn = document.getElementById(focusBtnId);
+    if (btn && !btn.disabled) btn.focus();
+  }
+  const seq = ++_subjectReorderSeq;
+  const res = await apiCall('PUT', '/api/subjects/reorder', { orderedIds: state.subjects.map(s => s.id) });
+  if (seq !== _subjectReorderSeq) return;
+  if (!res || !res.ok) {
+    await refreshStateFromServer(true);
+    return;
+  }
+  showToast('Urutan mata pelajaran disimpan');
+}
+
+function moveSubjectOrder(subId, delta) {
+  if (guardViewerWrite()) return;
+  const idx = state.subjects.findIndex(s => Number(s.id) === Number(subId));
+  if (idx < 0) return;
+  const targetIdx = idx + delta;
+  if (targetIdx < 0 || targetIdx >= state.subjects.length) return;
+  const moved = state.subjects[idx];
+  state.subjects[idx] = state.subjects[targetIdx];
+  state.subjects[targetIdx] = moved;
+  const focusBtnId = delta < 0
+    ? (targetIdx > 0 ? `sub-move-up-${subId}` : `sub-move-down-${subId}`)
+    : (targetIdx < state.subjects.length - 1 ? `sub-move-down-${subId}` : `sub-move-up-${subId}`);
+  persistSubjectOrder(focusBtnId);
+}
+
+function onSubjectDragStart(e, subId) {
+  if (isViewerRole()) { e.preventDefault(); return; }
+  if (e.target && ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(e.target.tagName)) {
+    e.preventDefault();
+    return;
+  }
+  _subjectDragId = Number(subId);
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', String(subId)); } catch (_) {}
+  }
+  const tr = e.currentTarget;
+  if (tr) tr.classList.add('opacity-60');
+}
+
+function onSubjectDragOver(e, targetSubId) {
+  if (isViewerRole() || !_subjectDragId || Number(targetSubId) === _subjectDragId) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  const tr = e.currentTarget;
+  if (tr) tr.classList.add('bg-emerald-50', 'ring-1', 'ring-[#136048]');
+}
+
+function onSubjectDragLeave(e) {
+  const tr = e.currentTarget;
+  if (tr) tr.classList.remove('bg-emerald-50', 'ring-1', 'ring-[#136048]');
+}
+
+function onSubjectDrop(e, targetSubId) {
+  if (isViewerRole()) return;
+  e.preventDefault();
+  const tr = e.currentTarget;
+  if (tr) tr.classList.remove('bg-emerald-50', 'ring-1', 'ring-[#136048]');
+  const fromId = _subjectDragId;
+  const toId = Number(targetSubId);
+  _subjectDragId = null;
+  if (!fromId || !toId || fromId === toId) return;
+  const fromIdx = state.subjects.findIndex(s => Number(s.id) === fromId);
+  const toIdx = state.subjects.findIndex(s => Number(s.id) === toId);
+  if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+  const [item] = state.subjects.splice(fromIdx, 1);
+  state.subjects.splice(toIdx, 0, item);
+  persistSubjectOrder();
+}
+
+function onSubjectDragEnd() {
+  _subjectDragId = null;
+  document.querySelectorAll('tr[data-sub-id]').forEach((row) => {
+    row.classList.remove('opacity-60', 'bg-emerald-50', 'ring-1', 'ring-[#136048]');
+  });
+}
+
 function renderMapelSettings() {
   const isViewer = isViewerRole();
+  const totalSubs = state.subjects.length;
   return `
-    ${renderPageHeader('Mata Pelajaran Rapor Lokal', 'Tambah, ubah jam (الساعات), atau nonaktifkan mata pelajaran. Perubahan otomatis memperbarui Rapor Bahasa Arab & Ledger Excel.', isViewer ? '<span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-semibold">Mode Viewer (Hanya Lihat)</span>' : '')}
+    ${renderPageHeader('Mata Pelajaran Rapor Lokal', 'Tambah, ubah urutan, jam (الساعات), atau nonaktifkan mata pelajaran. Urutan & perubahan otomatis memperbarui Rapor Bahasa Arab (per kelompok), Ledger Excel, & Pengampu.', isViewer ? '<span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-semibold">Mode Viewer (Hanya Lihat)</span>' : '')}
     <div class="rdp-card p-5 space-y-4">
       ${isViewer ? '' : `
         <form onsubmit="addSubject(event)" class="grid sm:grid-cols-5 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
@@ -652,13 +741,17 @@ function renderMapelSettings() {
             <button type="submit" class="w-full py-2 px-3 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">+ Tambah Mapel</button>
           </div>
         </form>
+        <div class="text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
+          <span class="px-2 py-0.5 rounded bg-[#fbf8f1] border border-[#e7dcc3] font-semibold text-[#0f4c3a]">Tip Urutan</span>
+          <span>Klik tombol <b>↑ / ↓</b> atau seret baris (<span class="font-mono">⋮⋮</span>) untuk mengatur urutan tampil mata pelajaran secara custom.</span>
+        </div>
       `}
 
       <div class="rdp-table-wrap rounded-lg border border-[#e7dcc3]">
         <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
           <thead>
             <tr class="bg-[#fbf8f1] border-b border-[#e7dcc3] font-bold text-[#0f4c3a]">
-              <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center w-10">No</th>
+              <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center ${isViewer ? 'w-10' : 'w-28'}">${isViewer ? 'No' : 'Urutan'}</th>
               <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Kelompok</th>
               <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-right">اسم المادة (Arab)</th>
               <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Mata Pelajaran (Indonesia)</th>
@@ -670,9 +763,21 @@ function renderMapelSettings() {
           <tbody class="divide-y divide-[#e7dcc3]">
             ${state.subjects.map((sub, idx) => {
               const isAct = sub.active !== false;
+              const dragAttrs = isViewer
+                ? ''
+                : `draggable="true" data-sub-id="${sub.id}" ondragstart="onSubjectDragStart(event, ${sub.id})" ondragover="onSubjectDragOver(event, ${sub.id})" ondragleave="onSubjectDragLeave(event)" ondrop="onSubjectDrop(event, ${sub.id})" ondragend="onSubjectDragEnd()"`;
               return `
-              <tr class="hover:bg-[#fbf8f1]/70 ${isAct ? '' : 'opacity-65 bg-slate-50'}">
-                <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${idx + 1}</td>
+              <tr ${dragAttrs} class="hover:bg-[#fbf8f1]/70 ${isAct ? '' : 'opacity-65 bg-slate-50'}">
+                <td class="px-2 py-2 border-r border-[#e7dcc3] text-center whitespace-nowrap">
+                  ${isViewer ? `${idx + 1}` : `
+                    <div class="inline-flex items-center gap-1">
+                      <span class="cursor-grab text-slate-400 select-none font-mono text-xs" title="Seret untuk memindahkan baris" aria-hidden="true">⋮⋮</span>
+                      <span class="w-5 text-center font-semibold tabular-nums">${idx + 1}</span>
+                      <button id="sub-move-up-${sub.id}" type="button" onclick="moveSubjectOrder(${sub.id}, -1)" ${idx === 0 ? 'disabled' : ''} aria-label="Naikkan urutan ${escapeHtml(sub.namaId)}" title="Naikkan urutan" class="px-1.5 py-0.5 rounded border border-[#e7dcc3] bg-white hover:bg-[#fbf8f1] text-[#0f4c3a] font-bold disabled:opacity-35 disabled:cursor-not-allowed">↑</button>
+                      <button id="sub-move-down-${sub.id}" type="button" onclick="moveSubjectOrder(${sub.id}, 1)" ${idx === totalSubs - 1 ? 'disabled' : ''} aria-label="Turunkan urutan ${escapeHtml(sub.namaId)}" title="Turunkan urutan" class="px-1.5 py-0.5 rounded border border-[#e7dcc3] bg-white hover:bg-[#fbf8f1] text-[#0f4c3a] font-bold disabled:opacity-35 disabled:cursor-not-allowed">↓</button>
+                    </div>
+                  `}
+                </td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3]">
                   <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${sub.kelompok === 'umum' ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800'}">
                     ${sub.kelompok === 'umum' ? 'العلوم العامة' : 'العلوم الشرعية'}
@@ -717,7 +822,7 @@ async function addSubject(e) {
   const jam = Math.min(30, Math.max(1, Math.round(Number(document.getElementById('new-sub-jam').value) || 2)));
   const res = await apiCall('POST', '/api/subjects', { kelompok, namaArab, namaId, jam, kkm: 75 });
   if (!res || !res.ok) return;
-  state.subjects.push({ id: res.id || Date.now(), kelompok, namaArab, namaId, jam, kkm: 75, active: true });
+  state.subjects.push({ id: res.id || Date.now(), kelompok, namaArab, namaId, jam, kkm: 75, active: true, sortOrder: res.sortOrder || (state.subjects.length + 1) });
   renderPage();
   showToast(`Mata pelajaran "${namaArab}" ditambahkan!`);
 }

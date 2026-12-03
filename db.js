@@ -106,7 +106,8 @@ db.exec(`
     namaId TEXT NOT NULL,
     jam INTEGER NOT NULL DEFAULT 2,
     kkm INTEGER NOT NULL DEFAULT 75,
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    sortOrder INTEGER
   );
 
   CREATE TABLE IF NOT EXISTS teachers (
@@ -243,6 +244,8 @@ for (const colDef of [
 }
 try { db.exec('ALTER TABLE teachers ADD COLUMN active INTEGER NOT NULL DEFAULT 1;'); } catch (_) {}
 try { db.exec('ALTER TABLE subjects ADD COLUMN active INTEGER NOT NULL DEFAULT 1;'); } catch (_) {}
+try { db.exec('ALTER TABLE subjects ADD COLUMN sortOrder INTEGER;'); } catch (_) {}
+try { db.exec('UPDATE subjects SET sortOrder = id WHERE sortOrder IS NULL;'); } catch (_) {}
 
 function ensureUsersRoleCheckIncludesViewer() {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
@@ -358,7 +361,7 @@ function seedIfEmpty() {
     [6, SEED_TAHUN, 'IX.B', '9', 'ahsin', 'Kurikulum Pesantren']
   ].forEach(r => insertClass.run(...r));
 
-  const insertSubject = db.prepare('INSERT INTO subjects (id, kelompok, namaArab, namaId, jam, kkm, active) VALUES (?, ?, ?, ?, ?, ?, 1)');
+  const insertSubject = db.prepare('INSERT INTO subjects (id, kelompok, namaArab, namaId, jam, kkm, active, sortOrder) VALUES (?, ?, ?, ?, ?, ?, 1, ?)');
   const subjects = [
     [1, 'umum', 'التربية المدنية', 'Pendidikan Pancasila / PKn', 1, 75],
     [2, 'umum', 'اللغة الإندونيسية', 'Bahasa Indonesia', 4, 75],
@@ -382,7 +385,7 @@ function seedIfEmpty() {
     [20, 'syari', 'الصرف', 'Shorof', 2, 75],
     [21, 'syari', 'المحفوظات', 'Mahfudzot', 2, 75]
   ];
-  subjects.forEach(r => insertSubject.run(...r));
+  subjects.forEach(r => insertSubject.run(...r, r[0]));
 
   const insertTeacher = db.prepare(`
     INSERT INTO teachers (id, nama, namaArab, initials, role, nuptk, nip, ttl, pendidikan, waliKelas, jumlahSiswa, ekskul, active)
@@ -697,8 +700,9 @@ function getFullState(opts = {}) {
     ? parsedPred.value
     : buildDefaultPredikatConfig(activeKkm);
   const classes = db.prepare('SELECT * FROM classes WHERE tahun = ? ORDER BY id ASC').all(activeTahun);
-  const subjects = db.prepare('SELECT * FROM subjects ORDER BY id ASC').all().map(s => ({
+  const subjects = db.prepare('SELECT * FROM subjects ORDER BY COALESCE(sortOrder, id) ASC, id ASC').all().map(s => ({
     ...s,
+    sortOrder: (s.sortOrder !== undefined && s.sortOrder !== null) ? Number(s.sortOrder) : Number(s.id),
     active: s.active === undefined || s.active === null ? true : Boolean(s.active)
   }));
   const rawTeachers = db.prepare('SELECT * FROM teachers').all();

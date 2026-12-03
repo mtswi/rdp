@@ -165,7 +165,7 @@ function renderSidebar() {
     const tingkatGroups = [...new Set(mine.map(k => getKelasTingkat(k.kode)))].sort((a, b) => Number(a) - Number(b));
     const renderGuruTingkatGroup = (tk) => {
       const key = 'guru_tk_' + tk;
-      if (state.openGroups[key] === undefined) state.openGroups[key] = true;
+      if (state.openGroups[key] === undefined) state.openGroups[key] = false;
       const isOpen = state.openGroups[key];
       const items = sortClasses(mine.filter(k => getKelasTingkat(k.kode) === tk))
         .sort((a, b) => {

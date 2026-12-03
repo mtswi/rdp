@@ -339,7 +339,7 @@ async function getFullState(db, opts = {}) {
 
   const [clsRes, subRes, tRes, asgRes, apRes, stRes, attRes, scRes, actRes] = await db.batch([
     db.prepare('SELECT * FROM classes WHERE tahun = ? ORDER BY id ASC').bind(activeTahun),
-    db.prepare('SELECT * FROM subjects ORDER BY id ASC'),
+    db.prepare('SELECT * FROM subjects ORDER BY COALESCE(sortOrder, id) ASC, id ASC'),
     db.prepare('SELECT * FROM teachers'),
     db.prepare('SELECT * FROM assignments WHERE tahun = ? ORDER BY id ASC').bind(activeTahun),
     db.prepare('SELECT assignmentId, sent FROM assignment_periods WHERE tahun = ? AND semester = ?').bind(activeTahun, activeSemester),
@@ -361,6 +361,7 @@ async function getFullState(db, opts = {}) {
   const classes = clsRes.results || [];
   const subjects = subRes.results || [];
   for (const s of subjects) {
+    s.sortOrder = (s.sortOrder !== undefined && s.sortOrder !== null) ? Number(s.sortOrder) : Number(s.id);
     s.active = s.active === undefined || s.active === null ? true : Boolean(s.active);
   }
   const waliByTeacherId = new Map();
@@ -1738,10 +1739,50 @@ async function handleRequest(request, env, ctx) {
           if (parsedKkm === null) return jsonResponse(400, { error: 'KKM harus angka 0–100' });
           kkm = parsedKkm;
         }
-        const info = await env.DB.prepare('INSERT INTO subjects (kelompok, namaArab, namaId, jam, kkm, active) VALUES (?, ?, ?, ?, ?, 1)')
-          .bind(kelompok, namaArab, namaId, jam, kkm)
+        const maxOrderRow = await env.DB.prepare('SELECT COALESCE(MAX(COALESCE(sortOrder, id)), 0) AS maxOrder FROM subjects').first();
+        const nextOrder = Number(maxOrderRow?.maxOrder || 0) + 1;
+        const info = await env.DB.prepare('INSERT INTO subjects (kelompok, namaArab, namaId, jam, kkm, active, sortOrder) VALUES (?, ?, ?, ?, ?, 1, ?)')
+          .bind(kelompok, namaArab, namaId, jam, kkm, nextOrder)
           .run();
-        return jsonResponse(201, { ok: true, id: Number(info.meta?.last_row_id || 0) });
+        return jsonResponse(201, { ok: true, id: Number(info.meta?.last_row_id || 0), sortOrder: nextOrder });
+      }
+
+      // Subjects: Custom Sort Reorder
+      if (method === 'PUT' && pathname === '/api/subjects/reorder') {
+        const { error } = await requireRole(request, env, ['admin']);
+        if (error) return error;
+        const body = await readJsonBody(request);
+        const rawIds = body.orderedIds;
+        if (!Array.isArray(rawIds) || rawIds.length === 0) {
+          return jsonResponse(400, { error: 'Daftar urutan mata pelajaran wajib diisi' });
+        }
+        const orderedIds = [];
+        const seen = new Set();
+        for (const item of rawIds) {
+          if (item === null || item === undefined || typeof item === 'boolean' || typeof item === 'object' || String(item).trim() === '') {
+            return jsonResponse(400, { error: 'ID mata pelajaran tidak valid' });
+          }
+          const num = Number(item);
+          if (!Number.isInteger(num) || num <= 0) {
+            return jsonResponse(400, { error: 'ID mata pelajaran tidak valid' });
+          }
+          if (seen.has(num)) {
+            return jsonResponse(400, { error: 'Terdapat ID mata pelajaran duplikat dalam urutan' });
+          }
+          seen.add(num);
+          orderedIds.push(num);
+        }
+        const existingRes = await env.DB.prepare('SELECT id FROM subjects ORDER BY COALESCE(sortOrder, id) ASC, id ASC').all();
+        const existingIds = (existingRes.results || []).map(r => Number(r.id));
+        const existingSet = new Set(existingIds);
+        if (orderedIds.some(id => !existingSet.has(id))) {
+          return jsonResponse(400, { error: 'Daftar ID mata pelajaran tidak valid atau sudah tidak ada' });
+        }
+        const finalIds = [...orderedIds, ...existingIds.filter(id => !seen.has(id))];
+        await env.DB.batch(
+          finalIds.map((id, idx) => env.DB.prepare('UPDATE subjects SET sortOrder = ? WHERE id = ?').bind(idx + 1, id))
+        );
+        return jsonResponse(200, { ok: true, orderedIds: finalIds });
       }
 
       // Subjects: Toggle Active / Nonaktif

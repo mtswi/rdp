@@ -23,6 +23,10 @@ async function openRaporInNewTab(studentsList, autoPrint = false) {
     showToast('Tidak ada data santri untuk ditampilkan');
     return;
   }
+  if (state.mode === 'siswa' && (!state.pesantren.raporReleased || studentsList.some(st => st && st.raporLocked))) {
+    showToast('Rapor belum dirilis resmi oleh Admin Pesantren.');
+    return;
+  }
   const incompleteStudents = studentsList.filter(st => getMissingScoresForStudent(st).length > 0);
   let win = null;
   if (incompleteStudents.length > 0) {
@@ -202,12 +206,20 @@ async function openRaporInNewTab(studentsList, autoPrint = false) {
 function previewSingleRapor(studentId) {
   const st = state.students.find(s => s.id === studentId);
   if (!st) return;
+  if (state.mode === 'siswa' && (!state.pesantren.raporReleased || st.raporLocked)) {
+    showToast('Rapor belum dirilis resmi oleh Admin Pesantren.');
+    return;
+  }
   openRaporInNewTab([st], false);
 }
 
 function printSingleRapor(studentId) {
   const st = state.students.find(s => s.id === studentId);
   if (!st) return;
+  if (state.mode === 'siswa' && (!state.pesantren.raporReleased || st.raporLocked)) {
+    showToast('Rapor belum dirilis resmi oleh Admin Pesantren.');
+    return;
+  }
   openRaporInNewTab([st], true);
 }
 

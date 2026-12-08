@@ -137,6 +137,7 @@ function renderSidebar() {
         { label: 'Status Nilai', page: 'status-nilai' }
       ])}
       ${navGroup('admin_menu', 'Admin', svgIcons.shield, [
+        { label: 'Rilis Rapor Santri', page: 'rilis-rapor' },
         { label: 'Informasi Admin', page: 'info-admin' },
         { label: 'Backup Database', page: 'backup' }
       ])}
@@ -252,6 +253,7 @@ const PAGE_META = {
   legger: { title: 'Ledger Excel' },
   kejuaraan: { title: 'Kejuaraan & SK' },
   'status-nilai': { title: 'Status Pengumpulan Nilai' },
+  'rilis-rapor': { title: 'Rilis Rapor Santri' },
   'info-admin': { title: 'Informasi Admin' },
   backup: { title: 'Backup Database' },
   'siswa-dashboard': { title: 'Beranda Santri' },
@@ -305,6 +307,7 @@ function renderPage() {
   else if (state.page === 'legger') el.innerHTML = renderLeggerPage();
   else if (state.page === 'kejuaraan') el.innerHTML = renderKejuaraanPage();
   else if (state.page === 'status-nilai') el.innerHTML = renderStatusNilai();
+  else if (state.page === 'rilis-rapor') el.innerHTML = renderRilisRaporAdmin();
   else if (state.page === 'info-admin') el.innerHTML = renderInformasiAdmin();
   else if (state.page === 'backup') el.innerHTML = renderBackup();
   else el.innerHTML = `<div class="bg-white rounded border border-[#e7dcc3] p-6 text-xs"><h2 class="font-bold text-sm mb-2 capitalize">${escapeHtml(state.page)}</h2><button onclick="navigate('dashboard')" class="px-3 py-1.5 rounded bg-[#136048] text-white font-semibold">Kembali ke Dashboard</button></div>`;

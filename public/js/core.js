@@ -157,7 +157,9 @@ const state = {
     watermarkFontSize: 24,
     nomorSkKejuaraan: '',
     predikatConfig: null,
-    adminWhatsapp: ''
+    adminWhatsapp: '',
+    raporReleased: false,
+    raporReleaseNote: ''
   },
 
   classes: [],
@@ -370,7 +372,7 @@ function getMissingScoresForStudent(student) {
 }
 
 // ===================== HELPERS =====================
-const RDP_ASSET_VERSION = '4.0.7';
+const RDP_ASSET_VERSION = '4.0.8';
 
 function buildPrintHeadHtml(titleText) {
   const baseOrigin = location.origin || '';
@@ -1422,7 +1424,7 @@ function navigate(page, extra = {}) {
   if (extra.kelas) state.selectedKelasMengajar = extra.kelas;
   if (extra.mapel) state.selectedMapelMengajar = extra.mapel;
   if (page === 'users') loadUsersList();
-  if (['rapor-siswa', 'cetak-ranking', 'legger', 'kejuaraan', 'status-nilai', 'status-nilai-kelas', 'pengampu-kelas', 'siswa-rapor', 'penilaian'].includes(page)) {
+  if (['rapor-siswa', 'cetak-ranking', 'legger', 'kejuaraan', 'status-nilai', 'status-nilai-kelas', 'pengampu-kelas', 'siswa-rapor', 'rilis-rapor', 'penilaian'].includes(page)) {
     refreshStateFromServer(true, page === 'penilaian');
   }
   if (window.innerWidth < 768) {

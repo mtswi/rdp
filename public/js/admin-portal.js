@@ -191,6 +191,141 @@ function renderInformasiAdmin() {
   `;
 }
 
+async function toggleRaporReleaseFromAdmin(targetReleased) {
+  if (guardViewerWrite()) return;
+  const nextVal = Boolean(targetReleased);
+  const ok = await openConfirmModal({
+    title: nextVal ? 'Buka Akses Rapor Santri' : 'Tutup Akses Rapor Santri',
+    message: nextVal
+      ? `Rilis rapor resmi untuk Semester ${state.pesantren.semester} ${state.pesantren.tahun}? Setelah dibuka, santri dapat melihat nilai, peringkat, dan mencetak PDF rapor.`
+      : `Tutup akses rapor untuk Semester ${state.pesantren.semester} ${state.pesantren.tahun}? Santri tidak akan dapat melihat nilai atau mencetak PDF rapor hingga dibuka kembali.`,
+    confirmText: nextVal ? 'Ya, Buka Rilis Rapor' : 'Ya, Tutup Akses Rapor',
+    variant: nextVal ? 'primary' : 'warning'
+  });
+  if (!ok) return;
+  const res = await savePesantrenPartial({ raporReleased: nextVal });
+  if (res && res.ok) {
+    state.pesantren.raporReleased = nextVal;
+    await refreshStateFromServer(true);
+    renderPage();
+    showToast(nextVal ? 'Akses rapor santri resmi dibuka' : 'Akses rapor santri berhasil ditutup');
+  } else {
+    await refreshStateFromServer(true);
+  }
+}
+
+async function saveRaporReleaseNoteFromForm(e) {
+  if (e) e.preventDefault();
+  if (guardViewerWrite()) return;
+  const inp = document.getElementById('rapor-release-note-input');
+  const note = String(inp ? inp.value : '').trim();
+  if (note.length > 300) {
+    showToast('Catatan pengumuman maksimal 300 karakter.');
+    if (inp) inp.focus();
+    return;
+  }
+  const res = await savePesantrenPartial({ raporReleaseNote: note });
+  if (res && res.ok) {
+    state.pesantren.raporReleaseNote = note;
+    markFormDirty('rilis-rapor', false);
+    renderPage();
+    showToast('Catatan rilis rapor berhasil disimpan');
+  } else {
+    await refreshStateFromServer(true);
+  }
+}
+
+function renderRilisRaporAdmin() {
+  const p = state.pesantren || {};
+  const isReleased = Boolean(p.raporReleased);
+  const releaseNote = p.raporReleaseNote || '';
+  const isViewer = isViewerRole();
+  const totalStudents = state.students.length;
+  const totalClasses = state.classes.length;
+  const completeCount = state.students.filter(st => getMissingScoresForStudent(st).length === 0).length;
+
+  return `
+    ${renderPageHeader('Rilis Rapor Santri', 'Kontrol pembukaan dan penutupan akses lihat nilai serta cetak PDF rapor pada Portal Santri.', isViewer ? '' : renderDirtyBadge('rilis-rapor'))}
+    <div class="max-w-3xl space-y-4">
+      ${isViewer ? `
+        <div class="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900 font-medium">
+          Mode Viewer (Hanya Lihat): Anda dapat melihat status rilis rapor santri, namun perubahan status dan catatan pengumuman dinonaktifkan.
+        </div>
+      ` : ''}
+
+      <div class="rdp-card overflow-hidden">
+        <div class="px-5 py-4 border-b border-[#e7dcc3] flex flex-wrap items-center justify-between gap-3 ${isReleased ? 'bg-emerald-50/70' : 'bg-amber-50/70'}">
+          <div class="space-y-1">
+            <div class="text-[11px] uppercase tracking-wider font-bold text-slate-500">Status Akses Portal Santri • Semester ${escapeHtml(p.semester || 'Ganjil')} (${escapeHtml(p.tahun || '2026/2027')})</div>
+            <div class="flex items-center gap-2">
+              <span id="rapor-release-status-badge" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold border ${isReleased ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-amber-100 text-amber-950 border-amber-300'}">
+                ${isReleased ? '✓ Rapor Resmi Sudah Dibuka' : '🔒 Akses Rapor Santri Ditutup'}
+              </span>
+            </div>
+          </div>
+          <div>
+            ${isViewer ? `
+              <button type="button" disabled class="min-h-[42px] px-4 py-2 rounded-lg bg-[#0f4c3a] text-[#f3e3b0] border-b-2 border-[#c9a227] text-xs font-bold shadow-sm opacity-50 cursor-not-allowed">
+                ${isReleased ? 'Tutup Akses Rapor (Hanya Lihat)' : 'Buka Akses Rapor (Hanya Lihat)'}
+              </button>
+            ` : (isReleased ? `
+              <button id="btn-toggle-rapor-release" type="button" onclick="toggleRaporReleaseFromAdmin(false)" class="min-h-[42px] px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition">
+                Tutup Akses Rapor Santri
+              </button>
+            ` : `
+              <button id="btn-toggle-rapor-release" type="button" onclick="toggleRaporReleaseFromAdmin(true)" class="min-h-[42px] px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] text-xs font-bold shadow-sm transition">
+                Buka Akses Rapor Santri (Rilis Resmi)
+              </button>
+            `)}
+          </div>
+        </div>
+
+        <div class="p-5 space-y-4 text-xs">
+          <p class="text-slate-700 leading-relaxed">
+            ${isReleased
+              ? 'Saat ini seluruh santri yang login ke Portal Santri <b>dapat melihat</b> ringkasan nilai, ketuntasan KKM, peringkat kelas, dan mengunduh PDF rapor. Jika masih ada perbaikan nilai, Anda dapat menutup akses kembali kapan saja.'
+              : 'Saat ini seluruh nilai mata pelajaran, peringkat, dan tombol cetak PDF <b>disembunyikan secara penuh dari server</b> untuk akun Santri. Santri tetap dapat login untuk memeriksa <b>Cek Data Diri</b> dan mengganti password.'}
+          </p>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="p-3 rounded-lg bg-[#fbf8f1] border border-[#e7dcc3]">
+              <div class="text-[11px] uppercase text-slate-500 font-semibold">Santri Aktif Periode Ini</div>
+              <div class="text-lg font-extrabold text-[#0f4c3a] tabular-nums mt-0.5">${totalStudents} <span class="text-xs font-semibold text-slate-500">Santri</span></div>
+            </div>
+            <div class="p-3 rounded-lg bg-[#fbf8f1] border border-[#e7dcc3]">
+              <div class="text-[11px] uppercase text-slate-500 font-semibold">Rombel / Kelas</div>
+              <div class="text-lg font-extrabold text-[#0f4c3a] tabular-nums mt-0.5">${totalClasses} <span class="text-xs font-semibold text-slate-500">Kelas</span></div>
+            </div>
+            <div class="p-3 rounded-lg bg-[#fbf8f1] border border-[#e7dcc3]">
+              <div class="text-[11px] uppercase text-slate-500 font-semibold">Kelengkapan Nilai Mapel</div>
+              <div class="text-lg font-extrabold text-[#0f4c3a] tabular-nums mt-0.5">${completeCount} / ${totalStudents} <span class="text-xs font-semibold text-slate-500">Lengkap</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <form onsubmit="saveRaporReleaseNoteFromForm(event)" class="rdp-card p-5 space-y-3 text-xs">
+        <div>
+          <label for="rapor-release-note-input" class="block font-bold text-[#0f4c3a] mb-1">Catatan Pengumuman untuk Santri (Opsional)</label>
+          <textarea id="rapor-release-note-input" rows="3" maxlength="300" placeholder="Contoh: Rapor Semester Ganjil akan dirilis resmi pada hari Ahad, 20 Desember 2026 setelah pembagian rapor di aula." ${isViewer ? 'readonly' : 'oninput="markFormDirty(\'rilis-rapor\', true)"'} class="w-full px-3 py-2.5 rounded-lg border border-[#e7dcc3] ${isViewer ? 'bg-slate-50 text-slate-600 cursor-default' : 'bg-white text-[#0f4c3a]'} text-sm focus:outline-none focus:ring-2 focus:ring-[#c9a227] focus:border-[#c9a227]">${escapeHtml(releaseNote)}</textarea>
+          <p class="text-[11px] text-slate-500 mt-1">Maksimal 300 karakter. Pesan ini tampil pada Portal Santri saat rapor masih ditutup maupun setelah dibuka.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          ${isViewer ? `
+            <button type="button" disabled class="min-h-[40px] inline-flex items-center px-4 py-2 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] font-bold opacity-50 cursor-not-allowed">
+              Simpan Catatan Pengumuman (Hanya Lihat)
+            </button>
+          ` : `
+            <button type="submit" class="min-h-[40px] inline-flex items-center px-4 py-2 rounded-lg border border-[#136048] bg-white hover:bg-[#f0f7f4] text-[#0f4c3a] font-bold transition">
+              Simpan Catatan Pengumuman
+            </button>
+          `}
+        </div>
+      </form>
+    </div>
+  `;
+}
+
 function renderBackup() {
   const isViewer = isViewerRole();
   return `
@@ -419,13 +554,56 @@ function getLoggedInStudent() {
   return state.students.find(s => s.id === sid) || state.students[0] || null;
 }
 
+function buildSiswaRaporLockedCard(displayTahun, displaySemester) {
+  const note = String((state.pesantren && state.pesantren.raporReleaseNote) || '').trim();
+  return `
+    <div id="siswa-rapor-locked-card" role="status" class="p-5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 space-y-2.5 text-xs">
+      <div class="flex items-start gap-3">
+        <span class="w-9 h-9 rounded-lg bg-amber-200/80 text-amber-900 flex items-center justify-center text-base font-bold flex-shrink-0" aria-hidden="true">🔒</span>
+        <div class="space-y-1">
+          <h2 class="text-sm font-extrabold text-amber-950">Rapor Belum Dirilis Resmi</h2>
+          <p class="text-amber-900 leading-relaxed">
+            Akses nilai dan cetak rapor Semester <b>${escapeHtml(displaySemester || 'Ganjil')}</b> Tahun Pelajaran <b>${escapeHtml(displayTahun || '2026/2027')}</b> saat ini masih ditutup oleh Admin Pesantren. Nilai dan dokumen rapor akan tampil otomatis setelah dirilis secara resmi.
+          </p>
+        </div>
+      </div>
+      ${note ? `
+        <div class="rounded-lg bg-white/90 border border-amber-200 px-3.5 py-2.5 text-slate-800">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-amber-800 mb-0.5">Pengumuman Pesantren</div>
+          <div class="leading-relaxed whitespace-pre-line">${escapeHtml(note)}</div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
 function renderSiswaDashboard() {
   const st = getLoggedInStudent();
   if (!st) return `<div class="bg-white rounded border p-6 text-xs">Data santri tidak ditemukan.</div>`;
-  const { totalWeighted, avg, hasAnyScore } = computeStudentTotals(st);
-  const { rank, totalStudents } = getStudentRank(st.id);
   const clsObj = state.classes.find(c => c.kode === st.kelas);
   const wali = clsObj && clsObj.waliId ? state.teachers.find(t => t.id === clsObj.waliId) : null;
+  const isLocked = Boolean(st.raporLocked) || (state.mode === 'siswa' && !state.pesantren.raporReleased);
+
+  if (isLocked) {
+    return `
+      <div class="space-y-4">
+        <div class="bg-white rounded border border-[#e7dcc3] shadow-sm p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div class="text-xs text-slate-500">Portal Santri / Siswa • ${escapeHtml(state.pesantren.tahun)} (${escapeHtml(state.pesantren.semester)})</div>
+            <h2 class="text-lg font-bold text-slate-900 mt-0.5">${escapeHtml(st.nama)}</h2>
+            <div class="text-xs text-slate-600 mt-1">
+              NISN: <span class="font-mono font-semibold">${escapeHtml(st.nisn || '-')}</span> • Kelas: <b>${escapeHtml(st.kelas || '-')}</b> • Wali Kelas: <b>${escapeHtml(wali ? wali.nama : '-')}</b>
+            </div>
+          </div>
+          <button onclick="navigate('siswa-profil')" class="px-4 py-2 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white text-xs font-semibold">Cek Data Diri Santri</button>
+        </div>
+        ${buildSiswaRaporLockedCard(state.pesantren.tahun, state.pesantren.semester)}
+      </div>
+    `;
+  }
+
+  const { totalWeighted, avg, hasAnyScore } = computeStudentTotals(st);
+  const { rank, totalStudents } = getStudentRank(st.id);
 
   return `
     <div class="space-y-4">
@@ -489,19 +667,21 @@ function renderSiswaRapor() {
   if (!st) return `<div class="rdp-card p-6 text-xs">Data santri tidak ditemukan.</div>`;
   const clsObj = state.classes.find(c => c.kode === st.kelas);
   const wali = clsObj && clsObj.waliId ? state.teachers.find(t => t.id === clsObj.waliId) : null;
-  const effSubjects = getEffectiveSubjects(st.kelas || null);
-  const kkm = getActiveKkm();
-  const totals = computeStudentTotals(st);
-  const rankInfo = getStudentRank(st.id);
-  const totalSubjects = effSubjects.length;
-  const scoredSubjects = effSubjects.filter(sub => hasScoreValue(st.scores && st.scores[sub.id]));
-  const scoredCount = scoredSubjects.length;
-  const tuntasCount = scoredSubjects.filter(sub => Number(st.scores[sub.id]) >= kkm).length;
-  const belowKkmCount = scoredCount - tuntasCount;
-  const avgPredikat = totals.hasAnyScore ? getPredikatArab(totals.avg) : '—';
   const arch = st.archiveNotice || null;
   const displayTahun = (arch && arch.archivedTahun) || state.pesantren.tahun;
   const displaySemester = (arch && arch.archivedSemester) || state.pesantren.semester;
+  const isLocked = Boolean(st.raporLocked) || (state.mode === 'siswa' && !state.pesantren.raporReleased);
+  const releaseNote = String((state.pesantren && state.pesantren.raporReleaseNote) || '').trim();
+  const effSubjects = isLocked ? [] : getEffectiveSubjects(st.kelas || null);
+  const kkm = getActiveKkm();
+  const totals = isLocked ? { hasAnyScore: false, avg: 0 } : computeStudentTotals(st);
+  const rankInfo = isLocked ? { rank: 0, totalStudents: 0 } : getStudentRank(st.id);
+  const totalSubjects = effSubjects.length;
+  const scoredSubjects = isLocked ? [] : effSubjects.filter(sub => hasScoreValue(st.scores && st.scores[sub.id]));
+  const scoredCount = scoredSubjects.length;
+  const tuntasCount = isLocked ? 0 : scoredSubjects.filter(sub => Number(st.scores[sub.id]) >= kkm).length;
+  const belowKkmCount = scoredCount - tuntasCount;
+  const avgPredikat = totals.hasAnyScore ? getPredikatArab(totals.avg) : '—';
 
   return `
     <div class="max-w-3xl mx-auto space-y-4">
@@ -539,6 +719,7 @@ function renderSiswaRapor() {
             </div>
           </div>
 
+          ${isLocked ? buildSiswaRaporLockedCard(displayTahun, displaySemester) : `
           <!-- RINGKASAN CAPAIAN SEMESTER -->
           <div class="space-y-2">
             <div class="flex items-center justify-between">
@@ -573,6 +754,13 @@ function renderSiswaRapor() {
             </div>
           </div>
 
+          ${releaseNote ? `
+            <div class="p-3.5 rounded-xl bg-[#fbf8f1] border border-[#e7dcc3] text-xs space-y-1">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-[#a07d18]">Pengumuman Pesantren</div>
+              <div class="text-slate-700 leading-relaxed whitespace-pre-line">${escapeHtml(releaseNote)}</div>
+            </div>
+          ` : ''}
+
           <div class="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div class="text-sm font-bold text-[#0f4c3a]">Rapor Digital Pesantren (صحيفة الدرجات)</div>
@@ -587,6 +775,7 @@ function renderSiswaRapor() {
               </button>
             </div>
           </div>
+          `}
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <button type="button" onclick="navigate('siswa-profil')" class="p-3.5 rounded-xl border border-[#e7dcc3] bg-[#fbf8f1] hover:bg-[#f2ead6] text-left transition flex items-center justify-between gap-2">

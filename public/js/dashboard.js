@@ -168,6 +168,14 @@ function renderProktorDashboard() {
             <div class="flex justify-between gap-2"><dt class="text-slate-500">Semester:</dt><dd class="font-semibold">${escapeHtml(p.semester || 'Ganjil')}</dd></div>
             <div class="flex justify-between gap-2"><dt class="text-slate-500">KKM Default:</dt><dd class="font-bold text-[#0f4c3a] tabular-nums">${getActiveKkm()}</dd></div>
             <div class="flex justify-between gap-2"><dt class="text-slate-500">Tanggal Rapor:</dt><dd class="font-semibold">${escapeHtml(p.tanggalIso || '-')}</dd></div>
+            <div class="flex justify-between items-center gap-2">
+              <dt class="text-slate-500">Rilis Rapor Santri:</dt>
+              <dd>
+                <button type="button" onclick="navigate('rilis-rapor')" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border transition ${p.raporReleased ? 'bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-emerald-200' : 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'}">
+                  ${p.raporReleased ? '✓ Dibuka' : '🔒 Tertutup'}
+                </button>
+              </dd>
+            </div>
           </dl>
           <button type="button" onclick="navigate('pengaturan')" class="w-full py-2 px-3 rounded-lg border border-[#136048] bg-white hover:bg-[#f0f7f4] text-[#0f4c3a] text-xs font-bold transition">
             Buka Pengaturan Lembaga

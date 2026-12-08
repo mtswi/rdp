@@ -28,7 +28,9 @@ CREATE TABLE IF NOT EXISTS pesantren_profile (
   watermarkFontSize INTEGER DEFAULT 24,
   nomorSkKejuaraan TEXT DEFAULT '001/SK-KEJ/PP-WI/XII/2025',
   predikatConfig TEXT,
-  adminWhatsapp TEXT DEFAULT ''
+  adminWhatsapp TEXT DEFAULT '',
+  raporReleased INTEGER NOT NULL DEFAULT 0,
+  raporReleaseNote TEXT DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS classes (

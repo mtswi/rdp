@@ -86,7 +86,9 @@ db.exec(`
     semesterArab TEXT,
     kurikulum TEXT,
     kkmDefault INTEGER DEFAULT 75,
-    logoDataUrl TEXT
+    logoDataUrl TEXT,
+    raporReleased INTEGER NOT NULL DEFAULT 0,
+    raporReleaseNote TEXT DEFAULT ''
   );
 
   CREATE TABLE IF NOT EXISTS classes (
@@ -238,7 +240,9 @@ for (const colDef of [
   "watermarkFontSize INTEGER DEFAULT 24",
   "nomorSkKejuaraan TEXT DEFAULT '001/SK-KEJ/PP-WI/XII/2025'",
   "predikatConfig TEXT",
-  "adminWhatsapp TEXT DEFAULT ''"
+  "adminWhatsapp TEXT DEFAULT ''",
+  "raporReleased INTEGER NOT NULL DEFAULT 0",
+  "raporReleaseNote TEXT DEFAULT ''"
 ]) {
   try { db.exec(`ALTER TABLE pesantren_profile ADD COLUMN ${colDef};`); } catch (_) {}
 }
@@ -335,7 +339,7 @@ function seedIfEmpty() {
   `).run(
     1,
     'PP. WATHONIYAH ISLAMIYAH KEBARONGAN',
-    'معهد الوطنية الإسلامية كباروعان',
+    'المعهد الإسلامي والمدرسة الوطنية الإسلامية كباروعان',
     '510033020041',
     '20364218',
     'Jl. Kebarongan Km 02, Kemranjen, Banyumas, Jawa Tengah',
@@ -682,6 +686,7 @@ function getFullState(opts = {}) {
               kkmDefault, tanggalIso, watermarkType, watermarkText,
               watermarkOpacity, watermarkColor, watermarkSize, watermarkFontSize,
               nomorSkKejuaraan, predikatConfig, adminWhatsapp,
+              raporReleased, raporReleaseNote,
               (length(COALESCE(logoDataUrl, '')) || ':' || substr(COALESCE(logoDataUrl, ''), 1, 24) || ':' ||
                length(COALESCE(watermarkDataUrl, '')) || ':' || substr(COALESCE(watermarkDataUrl, ''), 1, 24)) AS mediaStamp
        FROM pesantren_profile WHERE id = 1`
@@ -800,6 +805,8 @@ function getFullState(opts = {}) {
       nomorSkKejuaraan: profile.nomorSkKejuaraan || '001/SK-KEJ/PP-WI/XII/2025',
       predikatConfig: effectivePredikatConfig,
       adminWhatsapp: profile.adminWhatsapp || '',
+      raporReleased: Boolean(Number(profile.raporReleased)),
+      raporReleaseNote: profile.raporReleaseNote || '',
       mediaStamp,
       mediaOmitted: omitMedia
     },

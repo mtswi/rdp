@@ -319,6 +319,7 @@ async function getFullState(db, opts = {}) {
               kkmDefault, tanggalIso, watermarkType, watermarkText,
               watermarkOpacity, watermarkColor, watermarkSize, watermarkFontSize,
               nomorSkKejuaraan, predikatConfig, adminWhatsapp,
+              raporReleased, raporReleaseNote,
               (length(COALESCE(logoDataUrl, '')) || ':' || substr(COALESCE(logoDataUrl, ''), 1, 24) || ':' ||
                length(COALESCE(watermarkDataUrl, '')) || ':' || substr(COALESCE(watermarkDataUrl, ''), 1, 24)) AS mediaStamp
        FROM pesantren_profile WHERE id = 1`
@@ -461,6 +462,8 @@ async function getFullState(db, opts = {}) {
       nomorSkKejuaraan: p.nomorSkKejuaraan || '001/SK-KEJ/PP-WI/XII/2025',
       predikatConfig: effectivePredikatConfig,
       adminWhatsapp: p.adminWhatsapp || '',
+      raporReleased: Boolean(Number(p.raporReleased)),
+      raporReleaseNote: p.raporReleaseNote || '',
       mediaStamp,
       mediaOmitted: omitMedia
     },
@@ -628,6 +631,46 @@ async function buildScopedStateForUser(env, user, opts = {}) {
           mutasiCatatan: (curRow && curRow.mutasiCatatan) || ''
         };
       }
+    }
+
+    if (!full.pesantren.raporReleased) {
+      const lockedStudents = myStudent
+        ? [{
+            id: myStudent.id,
+            nama: myStudent.nama || '',
+            namaArab: myStudent.namaArab || '',
+            nis: myStudent.nis || '',
+            nisn: myStudent.nisn || '',
+            nik: myStudent.nik || '',
+            kelas: myStudent.kelas || '',
+            jk: myStudent.jk || '',
+            alamat: myStudent.alamat || '',
+            telp: myStudent.telp || '',
+            ayah: myStudent.ayah || '',
+            ibu: myStudent.ibu || '',
+            wali: myStudent.wali || '',
+            tempatLahir: myStudent.tempatLahir || '',
+            tglLahir: myStudent.tglLahir || '',
+            scores: {},
+            sakit: 0,
+            izin: 0,
+            alpa: 0,
+            raporLocked: true,
+            ...(archiveNotice ? { archiveNotice } : {})
+          }]
+        : [];
+      const myWali = (myClass && myClass.waliId) ? full.teachers.find(t => t.id === myClass.waliId) : null;
+      return {
+        pesantren: full.pesantren,
+        bobot: full.bobot,
+        classes: myClass ? [myClass] : [],
+        subjects: [],
+        teachers: myWali ? [{ id: myWali.id, nama: myWali.nama, namaArab: myWali.namaArab, waliKelas: myWali.waliKelas, active: myWali.active }] : [],
+        assignments: [],
+        students: lockedStudents,
+        mutatedStudents: [],
+        activities: []
+      };
     }
 
     const usedSubIds = new Set();
@@ -1116,7 +1159,7 @@ async function handleRequest(request, env, ctx) {
 
       // Update Pesantren profile / settings
       if (method === 'PUT' && pathname === '/api/pesantren') {
-        const { error } = await requireRole(request, env, ['admin']);
+        const { user: actorUser, error } = await requireRole(request, env, ['admin']);
         if (error) return error;
         const body = await readJsonBody(request);
         const allowed = [
@@ -1124,7 +1167,8 @@ async function handleRequest(request, env, ctx) {
           'kepala', 'kepalaArab', 'tahun', 'semester', 'semesterArab', 'kurikulum',
           'kkmDefault', 'logoDataUrl', 'tanggalIso', 'watermarkType', 'watermarkText',
           'watermarkDataUrl', 'watermarkOpacity', 'watermarkColor', 'watermarkSize',
-          'watermarkFontSize', 'nomorSkKejuaraan', 'predikatConfig', 'adminWhatsapp'
+          'watermarkFontSize', 'nomorSkKejuaraan', 'predikatConfig', 'adminWhatsapp',
+          'raporReleased', 'raporReleaseNote'
         ];
         for (const imgField of ['logoDataUrl', 'watermarkDataUrl']) {
           if (Object.prototype.hasOwnProperty.call(body, imgField) && body[imgField] !== null && body[imgField] !== '') {
@@ -1181,6 +1225,7 @@ async function handleRequest(request, env, ctx) {
           watermarkFontSize: [8, 120]
         };
         const requiredNonEmpty = new Set(['nama', 'namaArab']);
+        let releasedChangedTo = null;
         for (const key of allowed) {
           if (Object.prototype.hasOwnProperty.call(body, key)) {
             if (key === 'predikatConfig') continue;
@@ -1245,13 +1290,47 @@ async function handleRequest(request, env, ctx) {
               vals.push(normalizedWa);
               continue;
             }
+            if (key === 'raporReleased') {
+              if (rawVal !== true && rawVal !== false && rawVal !== 0 && rawVal !== 1) {
+                return jsonResponse(400, { error: 'Kolom raporReleased harus bernilai boolean atau 0/1' });
+              }
+              const nextReleasedInt = (rawVal === true || rawVal === 1) ? 1 : 0;
+              sets.push('raporReleased = ?');
+              vals.push(nextReleasedInt);
+              releasedChangedTo = nextReleasedInt;
+              continue;
+            }
+            if (key === 'raporReleaseNote') {
+              const cleanNote = String(rawVal ?? '').trim();
+              if (cleanNote.length > 300) {
+                return jsonResponse(400, { error: 'Catatan rilis rapor maksimal 300 karakter' });
+              }
+              sets.push('raporReleaseNote = ?');
+              vals.push(cleanNote);
+              continue;
+            }
             sets.push(`${key} = ?`);
             vals.push(rawVal === null ? null : String(rawVal));
           }
         }
         let carriedOver = 0;
+        let prevReleased = null;
+        if (releasedChangedTo !== null) {
+          const prevRow = await env.DB.prepare('SELECT raporReleased FROM pesantren_profile WHERE id = 1').first();
+          prevReleased = prevRow ? Boolean(Number(prevRow.raporReleased)) : false;
+        }
         if (sets.length > 0) {
           await env.DB.prepare(`UPDATE pesantren_profile SET ${sets.join(', ')} WHERE id = 1`).bind(...vals).run();
+        }
+        if (releasedChangedTo !== null && prevReleased !== Boolean(releasedChangedTo)) {
+          scheduleActivityLog(
+            ctx,
+            env.DB,
+            actorUser,
+            releasedChangedTo
+              ? 'Membuka akses rapor santri (Rilis Resmi)'
+              : 'Menutup akses rapor santri (Belum Dirilis)'
+          );
         }
         const effectivePeriod = await getActivePeriod(env.DB);
         if (effectivePeriod.semester === 'Genap') {

@@ -370,7 +370,7 @@ function getMissingScoresForStudent(student) {
 }
 
 // ===================== HELPERS =====================
-const RDP_ASSET_VERSION = '4.0.6';
+const RDP_ASSET_VERSION = '4.0.7';
 
 function buildPrintHeadHtml(titleText) {
   const baseOrigin = location.origin || '';

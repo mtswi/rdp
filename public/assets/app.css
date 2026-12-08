@@ -362,18 +362,18 @@
       inset: 0;
       z-index: -3;
       background-size: cover;
-      background-position: 60% center;
+      background-position: 18% center;
     }
     #login-screen.rdp-login-screen:not(.hidden) .rdp-hero-image {
-      background-image: url("/assets/login-hero.webp");
+      background-image: url("/assets/login-hero.webp?v=4.0.7");
     }
     .rdp-hero-shade {
       position: absolute;
       inset: 0;
       z-index: -2;
       background:
-        radial-gradient(ellipse 72% 58% at 22% 24%, rgba(251, 248, 241, 0.95) 0%, rgba(251, 248, 241, 0.78) 52%, rgba(251, 248, 241, 0) 100%),
-        linear-gradient(180deg, rgba(251, 248, 241, 0.84) 0%, rgba(251, 248, 241, 0.24) 44%, rgba(11, 59, 46, 0.14) 64%, rgba(11, 59, 46, 0.86) 100%);
+        radial-gradient(ellipse 58% 54% at 18% 22%, rgba(251, 248, 241, 0.96) 0%, rgba(251, 248, 241, 0.84) 50%, rgba(251, 248, 241, 0) 100%),
+        linear-gradient(180deg, rgba(251, 248, 241, 0.78) 0%, rgba(251, 248, 241, 0.14) 44%, rgba(11, 59, 46, 0.14) 64%, rgba(11, 59, 46, 0.88) 100%);
     }
     .rdp-hero-top {
       display: flex;
@@ -893,7 +893,7 @@
       #login-screen.rdp-login-screen { display: block; }
       .rdp-login-layout { display: flex; flex-direction: column-reverse; min-height: 100vh; width: 100%; }
       .rdp-login-hero { min-height: 0; width: 100%; padding: 20px 16px 24px; }
-      .rdp-hero-image { background-position: center 44%; }
+      .rdp-hero-image { background-position: center 36%; }
       .rdp-hero-shade {
         background:
           radial-gradient(ellipse 92% 64% at 25% 24%, rgba(251, 248, 241, 0.96) 0%, rgba(251, 248, 241, 0.78) 60%, rgba(251, 248, 241, 0.32) 100%),

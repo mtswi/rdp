@@ -372,7 +372,7 @@ function getMissingScoresForStudent(student) {
 }
 
 // ===================== HELPERS =====================
-const RDP_ASSET_VERSION = '4.0.8';
+const RDP_ASSET_VERSION = '4.0.9';
 
 function buildPrintHeadHtml(titleText) {
   const baseOrigin = location.origin || '';
@@ -1045,6 +1045,25 @@ function getActiveKkm() {
     : 75;
 }
 
+function hasSubjectKkmOverride(subjectOrId) {
+  const sub = (subjectOrId && typeof subjectOrId === 'object')
+    ? subjectOrId
+    : (state.subjects || []).find(s => Number(s.id) === Number(subjectOrId));
+  if (!sub) return false;
+  const raw = sub.kkmOverride;
+  return raw !== undefined && raw !== null && typeof raw !== 'boolean' && String(raw).trim() !== '' && Number.isFinite(Number(raw));
+}
+
+function getSubjectKkm(subjectOrId) {
+  const sub = (subjectOrId && typeof subjectOrId === 'object')
+    ? subjectOrId
+    : (state.subjects || []).find(s => Number(s.id) === Number(subjectOrId));
+  if (hasSubjectKkmOverride(sub)) {
+    return Math.min(100, Math.max(0, Math.round(Number(sub.kkmOverride))));
+  }
+  return getActiveKkm();
+}
+
 function buildDefaultPredikatConfig(kkmRaw, labelsOverride = null) {
   const kkm = Math.min(100, Math.max(0, Math.round(Number.isFinite(Number(kkmRaw)) ? Number(kkmRaw) : 75)));
   const span = 100 - kkm;
@@ -1058,14 +1077,22 @@ function buildDefaultPredikatConfig(kkmRaw, labelsOverride = null) {
   });
 }
 
-function getEffectivePredikatConfig() {
-  const kkm = getActiveKkm();
+function getEffectivePredikatConfig(customKkm = null) {
+  const defaultKkm = getActiveKkm();
+  const hasCustom = customKkm !== undefined && customKkm !== null && typeof customKkm !== 'boolean' && String(customKkm).trim() !== '' && Number.isFinite(Number(customKkm));
+  const kkm = hasCustom ? Math.min(100, Math.max(0, Math.round(Number(customKkm)))) : defaultKkm;
   const cfg = state.pesantren && state.pesantren.predikatConfig;
-  if (Array.isArray(cfg) && cfg.length === 5 && cfg.every(x => x && typeof x === 'object')) {
+  const configuredLabels = (Array.isArray(cfg) && cfg.length === 5 && cfg.every(x => x && typeof x === 'object'))
+    ? cfg.map((item, idx) => String(item.label ?? '').trim() || DEFAULT_PREDIKAT_LABELS[idx])
+    : null;
+  if (hasCustom && kkm !== defaultKkm) {
+    return buildDefaultPredikatConfig(kkm, configuredLabels);
+  }
+  if (configuredLabels) {
     return cfg.map((item, idx) => ({
       key: PREDIKAT_KEYS[idx],
       min: idx === 4 ? 0 : (idx === 3 ? kkm : (Number.isFinite(Number(item.min)) ? Math.min(100, Math.max(0, Math.round(Number(item.min)))) : 0)),
-      label: String(item.label ?? '').trim() || DEFAULT_PREDIKAT_LABELS[idx]
+      label: configuredLabels[idx]
     }));
   }
   return buildDefaultPredikatConfig(kkm);
@@ -1101,11 +1128,12 @@ function formatPredikatRangeLabel(tiers, idx, kkm) {
   return kkm > 0 ? `0 – ${kkm - 1}` : 'Tidak ada (KKM = 0)';
 }
 
-function getPredikatArab(nilai) {
+function getPredikatArab(nilai, customKkm = null) {
   if (!hasScoreValue(nilai)) return '—';
   const n = Number(nilai);
-  const kkm = getActiveKkm();
-  const tiers = getEffectivePredikatConfig();
+  const hasCustom = customKkm !== undefined && customKkm !== null && typeof customKkm !== 'boolean' && String(customKkm).trim() !== '' && Number.isFinite(Number(customKkm));
+  const kkm = hasCustom ? Math.min(100, Math.max(0, Math.round(Number(customKkm)))) : getActiveKkm();
+  const tiers = getEffectivePredikatConfig(kkm);
   if (n < kkm) return tiers[4].label;
   if (n >= tiers[0].min) return tiers[0].label;
   if (n >= tiers[1].min) return tiers[1].label;

@@ -583,7 +583,7 @@ function renderLembagaPengaturan() {
           <div>
             <label for="set-kkm-default" class="block font-semibold text-[#0f4c3a] mb-1 text-xs">KKM Default</label>
             <input id="set-kkm-default" type="number" min="0" max="100" value="${activeKkm}" ${disAttr} oninput="if(!isViewerRole()){onKkmDefaultChange(this.value, false); markFormDirty('pengaturan', true)}" onchange="if(!isViewerRole()){onKkmDefaultChange(this.value, true); markFormDirty('pengaturan', true)}" class="w-full border border-[#e7dcc3] rounded-lg px-3 py-2 bg-white disabled:bg-slate-100 disabled:text-slate-600 font-semibold tabular-nums text-sm" />
-            <span class="text-xs text-slate-500 mt-1 block">Mengubah KKM otomatis menyesuaikan rentang predikat berbasis KKM.</span>
+            <span class="text-xs text-slate-500 mt-1 block">Mengubah KKM default otomatis menyesuaikan rentang predikat dan berlaku untuk mapel tanpa KKM manual di menu Mata Pelajaran.</span>
           </div>
         </div>
 

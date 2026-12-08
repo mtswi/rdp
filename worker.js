@@ -364,6 +364,7 @@ async function getFullState(db, opts = {}) {
   for (const s of subjects) {
     s.sortOrder = (s.sortOrder !== undefined && s.sortOrder !== null) ? Number(s.sortOrder) : Number(s.id);
     s.active = s.active === undefined || s.active === null ? true : Boolean(s.active);
+    s.kkmOverride = (s.kkmOverride !== undefined && s.kkmOverride !== null && s.kkmOverride !== '') ? Number(s.kkmOverride) : null;
   }
   const waliByTeacherId = new Map();
   for (const c of classes) {
@@ -1818,12 +1819,18 @@ async function handleRequest(request, env, ctx) {
           if (parsedKkm === null) return jsonResponse(400, { error: 'KKM harus angka 0–100' });
           kkm = parsedKkm;
         }
+        let kkmOverride = null;
+        if (s.kkmOverride !== undefined && s.kkmOverride !== null && !(typeof s.kkmOverride === 'string' && s.kkmOverride.trim() === '')) {
+          const parsedKkmOv = parseBoundedInt(s.kkmOverride, 0, 100);
+          if (parsedKkmOv === null) return jsonResponse(400, { error: 'KKM harus angka 0–100' });
+          kkmOverride = parsedKkmOv;
+        }
         const maxOrderRow = await env.DB.prepare('SELECT COALESCE(MAX(COALESCE(sortOrder, id)), 0) AS maxOrder FROM subjects').first();
         const nextOrder = Number(maxOrderRow?.maxOrder || 0) + 1;
-        const info = await env.DB.prepare('INSERT INTO subjects (kelompok, namaArab, namaId, jam, kkm, active, sortOrder) VALUES (?, ?, ?, ?, ?, 1, ?)')
-          .bind(kelompok, namaArab, namaId, jam, kkm, nextOrder)
+        const info = await env.DB.prepare('INSERT INTO subjects (kelompok, namaArab, namaId, jam, kkm, kkmOverride, active, sortOrder) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
+          .bind(kelompok, namaArab, namaId, jam, kkm, kkmOverride, nextOrder)
           .run();
-        return jsonResponse(201, { ok: true, id: Number(info.meta?.last_row_id || 0), sortOrder: nextOrder });
+        return jsonResponse(201, { ok: true, id: Number(info.meta?.last_row_id || 0), sortOrder: nextOrder, kkmOverride });
       }
 
       // Subjects: Custom Sort Reorder
@@ -1890,7 +1897,7 @@ async function handleRequest(request, env, ctx) {
         const oldSub = await env.DB.prepare('SELECT namaArab FROM subjects WHERE id = ?').bind(subId).first();
         if (!oldSub) return jsonResponse(404, { error: 'Mata pelajaran tidak ditemukan' });
         const body = await readJsonBody(request);
-        const allowed = ['kelompok', 'namaArab', 'namaId', 'jam', 'kkm'];
+        const allowed = ['kelompok', 'namaArab', 'namaId', 'jam', 'kkm', 'kkmOverride'];
         const sets = [];
         const vals = [];
         let newNamaArab = null;
@@ -1924,6 +1931,16 @@ async function handleRequest(request, env, ctx) {
             if (parsedKkm === null) return jsonResponse(400, { error: 'KKM harus 0–100' });
             sets.push('kkm = ?');
             vals.push(parsedKkm);
+          } else if (key === 'kkmOverride') {
+            if (body[key] === null || body[key] === '' || (typeof body[key] === 'string' && body[key].trim() === '')) {
+              sets.push('kkmOverride = ?');
+              vals.push(null);
+            } else {
+              const parsedKkmOv = parseBoundedInt(body[key], 0, 100);
+              if (parsedKkmOv === null) return jsonResponse(400, { error: 'KKM harus 0–100' });
+              sets.push('kkmOverride = ?');
+              vals.push(parsedKkmOv);
+            }
           } else {
             sets.push(`${key} = ?`);
             vals.push(body[key]);

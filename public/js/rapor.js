@@ -1049,7 +1049,8 @@ function renderSingleRaporSheet(s, isLastPage, printAssets = null, classRankMap 
       const rawScore = s.scores ? s.scores[sub.id] : undefined;
       const hasVal = hasScoreValue(rawScore);
       const score = hasVal ? Number(rawScore) : null;
-      const isBelowKkm = hasVal && score < kkm;
+      const subKkm = getSubjectKkm(sub);
+      const isBelowKkm = hasVal && score < subKkm;
       const jam = Number(sub.jam) || 0;
       const jumlah = hasVal ? score * jam : null;
       sumJam += jam;
@@ -1064,7 +1065,7 @@ function renderSingleRaporSheet(s, isLastPage, printAssets = null, classRankMap 
           <td class="border-l border-slate-700">${toArabicDigits(jam)}</td>
           <td class="border-l border-slate-700 font-bold${isBelowKkm ? ' rapor-score-below-kkm' : ''}">${hasVal ? toArabicDigits(score) : '–'}</td>
           <td class="border-l border-slate-700 font-bold">${hasVal ? toArabicDigits(jumlah) : '–'}</td>
-          <td class="border-l border-slate-700 font-semibold${isBelowKkm ? ' rapor-score-below-kkm' : ''}">${hasVal ? escapeHtml(getPredikatArab(score)) : '–'}</td>
+          <td class="border-l border-slate-700 font-semibold${isBelowKkm ? ' rapor-score-below-kkm' : ''}">${hasVal ? escapeHtml(getPredikatArab(score, subKkm)) : '–'}</td>
           <td class="text-left font-sans text-[11.5px] text-slate-700 leading-none" dir="ltr">${escapeHtml(sub.namaId)}</td>
         </tr>
       `;

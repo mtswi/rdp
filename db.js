@@ -108,6 +108,7 @@ db.exec(`
     namaId TEXT NOT NULL,
     jam INTEGER NOT NULL DEFAULT 2,
     kkm INTEGER NOT NULL DEFAULT 75,
+    kkmOverride INTEGER,
     active INTEGER NOT NULL DEFAULT 1,
     sortOrder INTEGER
   );
@@ -250,6 +251,7 @@ try { db.exec('ALTER TABLE teachers ADD COLUMN active INTEGER NOT NULL DEFAULT 1
 try { db.exec('ALTER TABLE subjects ADD COLUMN active INTEGER NOT NULL DEFAULT 1;'); } catch (_) {}
 try { db.exec('ALTER TABLE subjects ADD COLUMN sortOrder INTEGER;'); } catch (_) {}
 try { db.exec('UPDATE subjects SET sortOrder = id WHERE sortOrder IS NULL;'); } catch (_) {}
+try { db.exec('ALTER TABLE subjects ADD COLUMN kkmOverride INTEGER;'); } catch (_) {}
 
 function ensureUsersRoleCheckIncludesViewer() {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
@@ -708,7 +710,8 @@ function getFullState(opts = {}) {
   const subjects = db.prepare('SELECT * FROM subjects ORDER BY COALESCE(sortOrder, id) ASC, id ASC').all().map(s => ({
     ...s,
     sortOrder: (s.sortOrder !== undefined && s.sortOrder !== null) ? Number(s.sortOrder) : Number(s.id),
-    active: s.active === undefined || s.active === null ? true : Boolean(s.active)
+    active: s.active === undefined || s.active === null ? true : Boolean(s.active),
+    kkmOverride: (s.kkmOverride !== undefined && s.kkmOverride !== null && s.kkmOverride !== '') ? Number(s.kkmOverride) : null
   }));
   const rawTeachers = db.prepare('SELECT * FROM teachers').all();
   const waliByTeacherId = new Map(classes.filter(c => c.waliId).map(c => [c.waliId, c.kode]));

@@ -713,11 +713,12 @@ function onSubjectDragEnd() {
 function renderMapelSettings() {
   const isViewer = isViewerRole();
   const totalSubs = state.subjects.length;
+  const defaultKkm = getActiveKkm();
   return `
-    ${renderPageHeader('Mata Pelajaran Rapor Lokal', 'Tambah, ubah urutan, jam (الساعات), atau nonaktifkan mata pelajaran. Urutan & perubahan otomatis memperbarui Rapor Bahasa Arab (per kelompok), Ledger Excel, & Pengampu.', isViewer ? '<span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-semibold">Mode Viewer (Hanya Lihat)</span>' : '')}
+    ${renderPageHeader('Mata Pelajaran Rapor Lokal', 'Tambah, ubah urutan, jam (الساعات), KKM manual per mapel, atau nonaktifkan mata pelajaran. Urutan & perubahan otomatis memperbarui Rapor Bahasa Arab (per kelompok), Ledger Excel, & Pengampu.', isViewer ? '<span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-semibold">Mode Viewer (Hanya Lihat)</span>' : '')}
     <div class="rdp-card p-5 space-y-4">
       ${isViewer ? '' : `
-        <form onsubmit="addSubject(event)" class="grid sm:grid-cols-5 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
+        <form onsubmit="addSubject(event)" class="grid sm:grid-cols-6 gap-3 bg-[#fbf8f1] p-3.5 rounded-lg border border-[#e7dcc3] text-xs">
           <div>
             <label for="new-sub-kelompok" class="block font-semibold text-[#0f4c3a] mb-1">Kelompok</label>
             <select id="new-sub-kelompok" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white">
@@ -737,13 +738,22 @@ function renderMapelSettings() {
             <label for="new-sub-jam" class="block font-semibold text-[#0f4c3a] mb-1">Jam (الساعات)</label>
             <input id="new-sub-jam" type="number" min="1" max="30" value="2" required class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white tabular-nums" />
           </div>
+          <div>
+            <label for="new-sub-kkm" class="block font-semibold text-[#0f4c3a] mb-1">KKM (Opsional)</label>
+            <input id="new-sub-kkm" type="number" min="0" max="100" placeholder="Default (${defaultKkm})" class="w-full border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white tabular-nums" />
+          </div>
           <div class="flex items-end">
             <button type="submit" class="w-full py-2 px-3 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">+ Tambah Mapel</button>
           </div>
         </form>
-        <div class="text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
-          <span class="px-2 py-0.5 rounded bg-[#fbf8f1] border border-[#e7dcc3] font-semibold text-[#0f4c3a]">Tip Urutan</span>
-          <span>Klik tombol <b>↑ / ↓</b> atau seret baris (<span class="font-mono">⋮⋮</span>) untuk mengatur urutan tampil mata pelajaran secara custom.</span>
+        <div class="text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2 py-0.5 rounded bg-[#fbf8f1] border border-[#e7dcc3] font-semibold text-[#0f4c3a]">Tip Urutan</span>
+            <span>Klik tombol <b>↑ / ↓</b> atau seret baris (<span class="font-mono">⋮⋮</span>) untuk mengatur urutan tampil mata pelajaran secara custom.</span>
+          </div>
+          <div class="px-2.5 py-1 rounded bg-[#fbf8f1] border border-[#e7dcc3] text-[#0f4c3a]">
+            KKM Default Lembaga: <b class="tabular-nums">${defaultKkm}</b> &bull; Kosongkan KKM mapel untuk mengikuti default, atau isi 0–100 untuk menimpa.
+          </div>
         </div>
       `}
 
@@ -756,6 +766,7 @@ function renderMapelSettings() {
               <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-right">اسم المادة (Arab)</th>
               <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Mata Pelajaran (Indonesia)</th>
               <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">الساعات (Jam)</th>
+              <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">KKM</th>
               <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">Status</th>
               <th class="px-3 py-2.5 text-center">Aksi</th>
             </tr>
@@ -763,6 +774,8 @@ function renderMapelSettings() {
           <tbody class="divide-y divide-[#e7dcc3]">
             ${state.subjects.map((sub, idx) => {
               const isAct = sub.active !== false;
+              const hasOv = hasSubjectKkmOverride(sub);
+              const effKkm = getSubjectKkm(sub);
               const dragAttrs = isViewer
                 ? ''
                 : `draggable="true" data-sub-id="${sub.id}" ondragstart="onSubjectDragStart(event, ${sub.id})" ondragover="onSubjectDragOver(event, ${sub.id})" ondragleave="onSubjectDragLeave(event)" ondrop="onSubjectDrop(event, ${sub.id})" ondragend="onSubjectDragEnd()"`;
@@ -792,6 +805,15 @@ function renderMapelSettings() {
                 <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">
                   <input type="number" min="1" max="30" aria-label="Jam ${escapeHtml(sub.namaId)}" value="${sub.jam}" ${isViewer ? 'disabled' : `onchange="updateSubject(${sub.id}, 'jam', Number(this.value))"`} class="w-16 border border-[#e7dcc3] rounded-lg px-1.5 py-0.5 text-center bg-white disabled:bg-slate-100 disabled:text-slate-600 tabular-nums" />
                 </td>
+                <td class="px-3 py-2 border-r border-[#e7dcc3] text-center whitespace-nowrap">
+                  <div class="inline-flex items-center justify-center gap-1">
+                    <input id="sub-kkm-${sub.id}" type="number" min="0" max="100" placeholder="${defaultKkm}" value="${hasOv ? effKkm : ''}" aria-label="KKM ${escapeHtml(sub.namaId)}" ${isViewer ? 'disabled' : `onchange="updateSubject(${sub.id}, 'kkmOverride', this.value)"`} class="w-16 border ${hasOv ? 'border-[#136048] bg-emerald-50/70 font-bold text-[#0f4c3a]' : 'border-[#e7dcc3] bg-white text-slate-700'} rounded-lg px-1.5 py-0.5 text-center disabled:bg-slate-100 disabled:text-slate-600 tabular-nums" />
+                    ${hasOv && !isViewer ? `<button id="sub-kkm-reset-${sub.id}" type="button" onclick="updateSubject(${sub.id}, 'kkmOverride', null)" title="Kembalikan ke KKM Default (${defaultKkm})" aria-label="Reset KKM ${escapeHtml(sub.namaId)} ke default" class="px-1.5 py-0.5 rounded border border-[#e7dcc3] bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 font-bold text-[11px]">↺</button>` : ''}
+                  </div>
+                  <div class="mt-0.5 text-[10px] ${hasOv ? 'font-bold text-[#0f4c3a]' : 'text-slate-400'}">
+                    ${hasOv ? 'Manual' : `Default (${defaultKkm})`}
+                  </div>
+                </td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">
                   <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${isAct ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">${isAct ? 'Aktif' : 'Nonaktif'}</span>
                 </td>
@@ -820,9 +842,30 @@ async function addSubject(e) {
   const namaId = document.getElementById('new-sub-id').value.trim();
   if (!namaArab || !namaId) { showToast('Nama Arab & Indonesia wajib diisi'); return; }
   const jam = Math.min(30, Math.max(1, Math.round(Number(document.getElementById('new-sub-jam').value) || 2)));
-  const res = await apiCall('POST', '/api/subjects', { kelompok, namaArab, namaId, jam, kkm: 75 });
+  const rawKkmStr = String(document.getElementById('new-sub-kkm')?.value ?? '').trim();
+  let kkmOverride = null;
+  if (rawKkmStr !== '') {
+    const parsedKkm = Number(rawKkmStr);
+    if (!Number.isFinite(parsedKkm) || parsedKkm < 0 || parsedKkm > 100) {
+      showToast('KKM mata pelajaran harus angka 0–100');
+      return;
+    }
+    kkmOverride = Math.round(parsedKkm);
+  }
+  const defaultKkm = getActiveKkm();
+  const res = await apiCall('POST', '/api/subjects', { kelompok, namaArab, namaId, jam, kkm: defaultKkm, kkmOverride });
   if (!res || !res.ok) return;
-  state.subjects.push({ id: res.id || Date.now(), kelompok, namaArab, namaId, jam, kkm: 75, active: true, sortOrder: res.sortOrder || (state.subjects.length + 1) });
+  state.subjects.push({
+    id: res.id || Date.now(),
+    kelompok,
+    namaArab,
+    namaId,
+    jam,
+    kkm: defaultKkm,
+    kkmOverride,
+    active: true,
+    sortOrder: res.sortOrder || (state.subjects.length + 1)
+  });
   renderPage();
   showToast(`Mata pelajaran "${namaArab}" ditambahkan!`);
 }
@@ -858,6 +901,15 @@ async function updateSubject(id, field, val) {
     const n = Number(val);
     if (!Number.isFinite(n) || n < 1 || n > 30) { renderPage(); showToast('Jam pelajaran harus 1–30'); return; }
     cleanVal = Math.round(n);
+  } else if (field === 'kkmOverride') {
+    const rawStr = val === null || val === undefined ? '' : String(val).trim();
+    if (rawStr === '') {
+      cleanVal = null;
+    } else {
+      const n = Number(rawStr);
+      if (!Number.isFinite(n) || n < 0 || n > 100) { renderPage(); showToast('KKM harus angka 0–100'); return; }
+      cleanVal = Math.round(n);
+    }
   }
   const oldNamaArab = s.namaArab;
   const res = await apiCall('PUT', `/api/subjects/${id}`, { [field]: cleanVal });
@@ -872,6 +924,11 @@ async function updateSubject(id, field, val) {
     });
     if (state.selectedMapelMengajar === oldNamaArab) state.selectedMapelMengajar = cleanVal;
     renderSidebar();
+  }
+  if (field === 'kkmOverride') {
+    renderPage();
+    showToast(cleanVal === null ? `KKM "${s.namaId}" dikembalikan ke default (${getActiveKkm()})` : `KKM "${s.namaId}" diatur ke ${cleanVal}`);
+    return;
   }
   showToast('Mata pelajaran diperbarui');
 }

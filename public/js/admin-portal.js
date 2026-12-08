@@ -642,7 +642,8 @@ function renderSiswaDashboard() {
               const rawVal = st.scores ? st.scores[sub.id] : undefined;
               const hasVal = hasScoreValue(rawVal);
               const sc = hasVal ? Number(rawVal) : null;
-              const isBelowKkm = hasVal && sc < getActiveKkm();
+              const subKkm = getSubjectKkm(sub);
+              const isBelowKkm = hasVal && sc < subKkm;
               return `
                 <tr>
                   <td class="px-3 py-2 text-center">${i + 1}</td>
@@ -650,7 +651,7 @@ function renderSiswaDashboard() {
                   <td class="px-3 py-2 text-right arabic-font text-base">${escapeHtml(sub.namaArab)}</td>
                   <td class="px-3 py-2 text-center">${sub.jam}</td>
                   <td class="px-3 py-2 text-center font-bold tabular-nums${isBelowKkm ? ' text-[#d90000]' : ''}">${hasVal ? sc : '–'}</td>
-                  <td class="px-3 py-2 text-center arabic-font text-sm font-bold${isBelowKkm ? ' text-[#d90000]' : ''}">${hasVal ? escapeHtml(getPredikatArab(sc)) : '–'}</td>
+                  <td class="px-3 py-2 text-center arabic-font text-sm font-bold${isBelowKkm ? ' text-[#d90000]' : ''}">${hasVal ? escapeHtml(getPredikatArab(sc, subKkm)) : '–'}</td>
                 </tr>
               `;
             }).join('')}
@@ -679,7 +680,7 @@ function renderSiswaRapor() {
   const totalSubjects = effSubjects.length;
   const scoredSubjects = isLocked ? [] : effSubjects.filter(sub => hasScoreValue(st.scores && st.scores[sub.id]));
   const scoredCount = scoredSubjects.length;
-  const tuntasCount = isLocked ? 0 : scoredSubjects.filter(sub => Number(st.scores[sub.id]) >= kkm).length;
+  const tuntasCount = isLocked ? 0 : scoredSubjects.filter(sub => Number(st.scores[sub.id]) >= getSubjectKkm(sub)).length;
   const belowKkmCount = scoredCount - tuntasCount;
   const avgPredikat = totals.hasAnyScore ? getPredikatArab(totals.avg) : '—';
 

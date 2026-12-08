@@ -1581,11 +1581,17 @@ const server = http.createServer(async (req, res) => {
         if (parsedKkm === null) return sendJson(res, 400, { error: 'KKM harus angka 0–100' });
         kkm = parsedKkm;
       }
+      let kkmOverride = null;
+      if (s.kkmOverride !== undefined && s.kkmOverride !== null && !(typeof s.kkmOverride === 'string' && s.kkmOverride.trim() === '')) {
+        const parsedKkmOv = parseBoundedInt(s.kkmOverride, 0, 100);
+        if (parsedKkmOv === null) return sendJson(res, 400, { error: 'KKM harus angka 0–100' });
+        kkmOverride = parsedKkmOv;
+      }
       const maxOrderRow = db.prepare('SELECT COALESCE(MAX(COALESCE(sortOrder, id)), 0) AS maxOrder FROM subjects').get();
       const nextOrder = Number(maxOrderRow?.maxOrder || 0) + 1;
-      const info = db.prepare('INSERT INTO subjects (kelompok, namaArab, namaId, jam, kkm, active, sortOrder) VALUES (?, ?, ?, ?, ?, 1, ?)')
-        .run(kelompok, namaArab, namaId, jam, kkm, nextOrder);
-      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), sortOrder: nextOrder });
+      const info = db.prepare('INSERT INTO subjects (kelompok, namaArab, namaId, jam, kkm, kkmOverride, active, sortOrder) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
+        .run(kelompok, namaArab, namaId, jam, kkm, kkmOverride, nextOrder);
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), sortOrder: nextOrder, kkmOverride });
       return;
     }
 
@@ -1652,7 +1658,7 @@ const server = http.createServer(async (req, res) => {
       const oldSub = db.prepare('SELECT namaArab FROM subjects WHERE id = ?').get(subId);
       if (!oldSub) return sendJson(res, 404, { error: 'Mata pelajaran tidak ditemukan' });
       const body = await readJsonBody(req);
-      const allowed = ['kelompok', 'namaArab', 'namaId', 'jam', 'kkm'];
+      const allowed = ['kelompok', 'namaArab', 'namaId', 'jam', 'kkm', 'kkmOverride'];
       const sets = [];
       const vals = [];
       let newNamaArab = null;
@@ -1686,6 +1692,16 @@ const server = http.createServer(async (req, res) => {
           if (parsedKkm === null) return sendJson(res, 400, { error: 'KKM harus 0–100' });
           sets.push('kkm = ?');
           vals.push(parsedKkm);
+        } else if (key === 'kkmOverride') {
+          if (body[key] === null || body[key] === '' || (typeof body[key] === 'string' && body[key].trim() === '')) {
+            sets.push('kkmOverride = ?');
+            vals.push(null);
+          } else {
+            const parsedKkmOv = parseBoundedInt(body[key], 0, 100);
+            if (parsedKkmOv === null) return sendJson(res, 400, { error: 'KKM harus 0–100' });
+            sets.push('kkmOverride = ?');
+            vals.push(parsedKkmOv);
+          }
         } else {
           sets.push(`${key} = ?`);
           vals.push(body[key]);

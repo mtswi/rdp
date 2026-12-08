@@ -742,10 +742,11 @@ function updatePenilaianFilledCount(kelasKode, subId) {
   if (barEl) barEl.style.width = `${pct}%`;
 }
 
-function syncPenilaianCellUi(studentId, numVal, jamNum, sourceId = null) {
+function syncPenilaianCellUi(studentId, numVal, jamNum, sourceId = null, subId = null) {
   const hasVal = hasScoreValue(numVal);
+  const subKkm = (subId !== null && subId !== undefined) ? getSubjectKkm(subId) : getActiveKkm();
   const isLow = hasVal && numVal < 60;
-  const isBelowKkm = hasVal && numVal < getActiveKkm();
+  const isBelowKkm = hasVal && numVal < subKkm;
   const deskCls = `w-20 border ${isLow ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-slate-300 bg-white'} rounded-lg px-2 py-1.5 text-center text-sm font-semibold tabular-nums`;
   const mobCls = `w-20 h-11 border ${isLow ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-slate-300 bg-white'} rounded-lg px-2 py-1.5 text-center text-base font-bold tabular-nums`;
 
@@ -775,7 +776,7 @@ function syncPenilaianCellUi(studentId, numVal, jamNum, sourceId = null) {
   ].forEach(id => {
     const el = document.getElementById(id);
     if (el) {
-      el.textContent = hasVal ? getPredikatArab(numVal) : '–';
+      el.textContent = hasVal ? getPredikatArab(numVal, subKkm) : '–';
       el.classList.toggle('text-[#d90000]', isBelowKkm);
     }
   });
@@ -813,7 +814,8 @@ function renderPenilaian() {
   const classStudents = state.students.filter(st => st.kelas === kObj.kode);
   const filledCount = classStudents.filter(st => hasScoreValue(st.scores && st.scores[sub.id])).length;
   const fillPct = classStudents.length > 0 ? Math.round((filledCount / classStudents.length) * 100) : 0;
-  const activeKkm = getActiveKkm();
+  const activeKkm = getSubjectKkm(sub);
+  const isKkmManual = hasSubjectKkmOverride(sub);
   const report = (state.nilaiUploadReport && state.nilaiUploadReport.kelasKode === kObj.kode && state.nilaiUploadReport.subId === sub.id)
     ? state.nilaiUploadReport
     : null;
@@ -832,7 +834,7 @@ function renderPenilaian() {
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
             <span>Pengampu: <b>${escapeHtml(curTeacher ? curTeacher.nama : '-')}</b></span>
             <span>&bull; Jam (الساعات): <b>${jamNum}</b></span>
-            <span>&bull; KKM: <b>${activeKkm}</b></span>
+            <span>&bull; KKM: <b>${activeKkm}</b> <span class="text-[11px] text-slate-500">(${isKkmManual ? 'Manual Mapel' : 'Default'})</span></span>
             <span>&bull; Terisi: <b id="penilaian-filled-count" class="tabular-nums text-[#0f4c3a]">${filledCount} / ${classStudents.length}</b> santri</span>
           </div>
           <div class="w-full max-w-xs h-1.5 rounded-full bg-[#efe7d6] overflow-hidden" aria-hidden="true">
@@ -986,7 +988,7 @@ function renderPenilaian() {
                   <td id="jumlah-cell-${st.id}" class="px-3 py-2.5 text-center font-bold tabular-nums">${hasVal ? numVal * jamNum : '–'}</td>
                   <td class="px-3 py-2.5 text-center">
                     <div class="inline-flex items-center justify-center gap-1.5 flex-wrap">
-                      <span id="pred-cell-${st.id}" class="arabic-font text-base font-bold${isBelowKkm ? ' text-[#d90000]' : ''}">${hasVal ? escapeHtml(getPredikatArab(numVal)) : '–'}</span>
+                      <span id="pred-cell-${st.id}" class="arabic-font text-base font-bold${isBelowKkm ? ' text-[#d90000]' : ''}">${hasVal ? escapeHtml(getPredikatArab(numVal, activeKkm)) : '–'}</span>
                       <span id="kkm-badge-${st.id}" class="${isBelowKkm ? '' : 'hidden '}px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200 text-xs font-semibold whitespace-nowrap">&lt; KKM</span>
                     </div>
                   </td>
@@ -1066,7 +1068,7 @@ function renderPenilaian() {
               <span class="text-slate-600">Jumlah: <b id="jumlah-mob-${st.id}" class="tabular-nums text-[#0f4c3a]">${hasVal ? numVal * jamNum : '–'}</b></span>
               <div class="inline-flex items-center gap-1.5">
                 <span class="text-slate-600">Predikat:</span>
-                <span id="pred-mob-${st.id}" class="arabic-font text-base font-bold${isBelowKkm ? ' text-[#d90000]' : ''}">${hasVal ? escapeHtml(getPredikatArab(numVal)) : '–'}</span>
+                <span id="pred-mob-${st.id}" class="arabic-font text-base font-bold${isBelowKkm ? ' text-[#d90000]' : ''}">${hasVal ? escapeHtml(getPredikatArab(numVal, activeKkm)) : '–'}</span>
                 <span id="kkm-badge-mob-${st.id}" class="${isBelowKkm ? '' : 'hidden '}px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200 text-xs font-semibold">&lt; KKM</span>
               </div>
             </div>
@@ -1127,7 +1129,7 @@ async function applyDefaultNilai(subId, jam, kelasKode, source = 'desktop') {
   affected.forEach(st => {
     if (!st.scores) st.scores = {};
     st.scores[subId] = val;
-    syncPenilaianCellUi(st.id, val, jamNum);
+    syncPenilaianCellUi(st.id, val, jamNum, null, subId);
   });
   updatePenilaianFilledCount(kelasKode, subId);
   saveLocalScoreDraft(kelasKode, subId);
@@ -1144,7 +1146,7 @@ function stScore(studentId, subId, val, jam, kelasKode, sourceId = null) {
 
   if (val === '' || val === null || val === undefined || String(val).trim() === '') {
     delete s.scores[subId];
-    syncPenilaianCellUi(studentId, '', Number(jam) || 0, sourceId);
+    syncPenilaianCellUi(studentId, '', Number(jam) || 0, sourceId, subId);
     updatePenilaianFilledCount(kelasKode || s.kelas, subId);
     saveLocalScoreDraft(kelasKode || s.kelas, subId);
     return;
@@ -1155,7 +1157,7 @@ function stScore(studentId, subId, val, jam, kelasKode, sourceId = null) {
   const num = Math.min(100, Math.max(0, Math.round(parsedRaw)));
   const jamNum = Number(jam) || 0;
   s.scores[subId] = num;
-  syncPenilaianCellUi(studentId, num, jamNum, sourceId);
+  syncPenilaianCellUi(studentId, num, jamNum, sourceId, subId);
   updatePenilaianFilledCount(kelasKode || s.kelas, subId);
   saveLocalScoreDraft(kelasKode || s.kelas, subId);
 }

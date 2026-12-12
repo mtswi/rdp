@@ -97,7 +97,7 @@ function renderKejuaraanTable(rows, emptyMsg) {
           ` : rows.map((r, i) => `
             <tr class="hover:bg-[#fbf8f1]">
               <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${i + 1}</td>
-              <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(r.nama)}</td>
+              <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(formatStudentNameUpper(r.nama))}</td>
               <td class="px-3 py-2 border-r border-[#e7dcc3] text-center font-semibold text-[#0f4c3a]">${escapeHtml(r.kelas)}</td>
               <td class="px-3 py-2 border-r border-[#e7dcc3] text-center font-bold tabular-nums">${r.avg.toFixed(2)}</td>
               <td class="px-3 py-2">
@@ -175,7 +175,7 @@ function openLampiranSkKejuaraanTab(autoPrint = false) {
         ` : rows.map((r, i) => `
           <tr>
             <td class="text-center">${i + 1}</td>
-            <td class="font-semibold">${escapeHtml(r.nama)}</td>
+            <td class="font-semibold">${escapeHtml(formatStudentNameUpper(r.nama))}</td>
             <td class="text-center font-semibold">${escapeHtml(r.kelas)}</td>
             <td class="text-center font-bold">${r.avg.toFixed(2)}</td>
             <td class="font-semibold">${escapeHtml(r.keterangan)}</td>
@@ -391,15 +391,15 @@ async function exportKejuaraanExcel() {
     [],
     ['TABEL A: JUARA 1 HINGGA 3 SETIAP KELAS'],
     ['No', 'Nama', 'Kelas', 'Nilai Rata-rata', 'Keterangan'],
-    ...tabelA.map((r, i) => [i + 1, sanitizeExcelCell(r.nama), sanitizeExcelCell(r.kelas), Number(r.avg.toFixed(2)), sanitizeExcelCell(r.keterangan)]),
+    ...tabelA.map((r, i) => [i + 1, sanitizeExcelCell(formatStudentNameUpper(r.nama)), sanitizeExcelCell(r.kelas), Number(r.avg.toFixed(2)), sanitizeExcelCell(r.keterangan)]),
     [],
     ['TABEL B: JUARA TINGKAT'],
     ['No', 'Nama', 'Kelas', 'Nilai Rata-rata', 'Keterangan'],
-    ...tabelB.map((r, i) => [i + 1, sanitizeExcelCell(r.nama), sanitizeExcelCell(r.kelas), Number(r.avg.toFixed(2)), sanitizeExcelCell(r.keterangan)]),
+    ...tabelB.map((r, i) => [i + 1, sanitizeExcelCell(formatStudentNameUpper(r.nama)), sanitizeExcelCell(r.kelas), Number(r.avg.toFixed(2)), sanitizeExcelCell(r.keterangan)]),
     [],
     ['TABEL C: JUARA UMUM'],
     ['No', 'Nama', 'Kelas', 'Nilai Rata-rata', 'Keterangan'],
-    ...tabelC.map((r, i) => [i + 1, sanitizeExcelCell(r.nama), sanitizeExcelCell(r.kelas), Number(r.avg.toFixed(2)), sanitizeExcelCell(r.keterangan)])
+    ...tabelC.map((r, i) => [i + 1, sanitizeExcelCell(formatStudentNameUpper(r.nama)), sanitizeExcelCell(r.kelas), Number(r.avg.toFixed(2)), sanitizeExcelCell(r.keterangan)])
   ];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [{ wch: 6 }, { wch: 32 }, { wch: 12 }, { wch: 16 }, { wch: 28 }];

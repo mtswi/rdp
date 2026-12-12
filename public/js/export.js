@@ -87,7 +87,7 @@ function renderLeggerPage() {
               return `
                 <tr class="hover:bg-[#fbf8f1]">
                   <td class="px-2 py-2 border-r border-[#e7dcc3] text-center">${i + 1}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold">${escapeHtml(st.nama)}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold">${escapeHtml(formatStudentNameUpper(st.nama))}</td>
                   <td class="px-2 py-2 border-r border-[#e7dcc3]">${escapeHtml(st.kelas)}</td>
                   ${previewSubs.map(sub => {
                     const raw = st.scores ? st.scores[sub.id] : undefined;
@@ -185,7 +185,7 @@ async function exportLeggerExcel(scope = 'kelas') {
           i + 1,
           sanitizeExcelCell(String(st.nis || '')),
           sanitizeExcelCell(String(st.nisn || '')),
-          sanitizeExcelCell(String(st.nama || '')),
+          sanitizeExcelCell(formatStudentNameUpper(st.nama)),
           sanitizeExcelCell(String(st.kelas || '')),
           ...effSubjects.map(sub => {
             const raw = st.scores ? st.scores[sub.id] : undefined;
@@ -214,7 +214,7 @@ async function exportLeggerExcel(scope = 'kelas') {
       const raw = st.scores ? st.scores[sub.id] : undefined;
       return `<td>${hasScoreValue(raw) ? Number(raw) : '–'}</td>`;
     }).join('');
-    return `<tr><td>${i + 1}</td><td style="mso-number-format:'\\@'">${escapeHtml(sanitizeExcelCell(st.nisn))}</td><td>${escapeHtml(sanitizeExcelCell(st.nama))}</td><td>${escapeHtml(sanitizeExcelCell(st.kelas))}</td>${tds}<td><b>${t.hasAnyScore ? t.totalWeighted : '–'}</b></td><td>${t.hasAnyScore ? t.avg.toFixed(2) : '–'}</td><td><b>${t.hasAnyScore ? r.rank : '–'}</b></td></tr>`;
+    return `<tr><td>${i + 1}</td><td style="mso-number-format:'\\@'">${escapeHtml(sanitizeExcelCell(st.nisn))}</td><td>${escapeHtml(sanitizeExcelCell(formatStudentNameUpper(st.nama)))}</td><td>${escapeHtml(sanitizeExcelCell(st.kelas))}</td>${tds}<td><b>${t.hasAnyScore ? t.totalWeighted : '–'}</b></td><td>${t.hasAnyScore ? t.avg.toFixed(2) : '–'}</td><td><b>${t.hasAnyScore ? r.rank : '–'}</b></td></tr>`;
   }).join('');
 
   const html = `

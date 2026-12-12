@@ -458,6 +458,12 @@
     renderPage();
   }
 
+  function fmtStudentNameUpper(name) {
+    return typeof formatStudentNameUpper === 'function'
+      ? formatStudentNameUpper(name)
+      : String(name ?? '').trim().toUpperCase();
+  }
+
   function renderClassAchievementReportHtml(rep) {
     const avgLabel = rep.classAvg !== null ? rep.classAvg.toFixed(2) : '–';
     const scoredTotal = rep.predikatCounts.reduce((a, b) => a + b.count, 0);
@@ -582,7 +588,7 @@
                 <tr class="hover:bg-[#fbf8f1]">
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center tabular-nums">${idx + 1}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono">${escapeHtml(st.nisn || '-')}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(st.nama)}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(fmtStudentNameUpper(st.nama))}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center font-bold text-amber-800 tabular-nums">${st.missingScoredSubs.length} mapel</td>
                   <td class="px-3 py-2">
                     <div class="flex flex-wrap gap-1">
@@ -625,7 +631,7 @@
                 <tr class="hover:bg-[#fbf8f1]">
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center tabular-nums">${idx + 1}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono">${escapeHtml(st.nisn || '-')}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(st.nama)}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(fmtStudentNameUpper(st.nama))}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center font-bold text-[#d90000] tabular-nums">${st.avg.toFixed(2)}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center arabic-font text-sm font-bold text-[#d90000]">${escapeHtml(st.predikat)}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center font-semibold text-rose-700 tabular-nums">${(st.avg - rep.kkmDefault).toFixed(2)}</td>
@@ -664,7 +670,7 @@
                 <tr class="hover:bg-[#fbf8f1]">
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center tabular-nums">${idx + 1}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono">${escapeHtml(st.nisn || '-')}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(st.nama)}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(fmtStudentNameUpper(st.nama))}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center font-bold text-rose-700 tabular-nums">${st.belowKkmSubs.length} mapel</td>
                   <td class="px-3 py-2">
                     <div class="flex flex-wrap gap-1.5">
@@ -672,7 +678,7 @@
                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-900">
                           <span class="font-semibold">${escapeHtml(b.namaId)}:</span>
                           <b class="text-[#d90000] tabular-nums">${b.score}</b>
-                          <span class="text-[10px] text-rose-700 tabular-nums">(KKM ${b.kkm}${b.isManualKkm ? ' Manual' : ''})</span>
+                          <span class="text-[10px] text-rose-700 tabular-nums">(KKM ${b.kkm})</span>
                         </span>
                       `).join('')}
                     </div>
@@ -713,7 +719,7 @@
                   <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">
                     ${escapeHtml(ps.namaId)} <span class="arabic-font text-sm text-[#0f4c3a] ml-1">(${escapeHtml(ps.namaArab)})</span>
                   </td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center tabular-nums font-semibold">${ps.kkm}${ps.isManualKkm ? ' <span class="text-[10px] text-[#0f4c3a]">(Manual)</span>' : ''}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center tabular-nums font-semibold">${ps.kkm}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center font-bold text-rose-700 tabular-nums">${ps.belowKkmCount} / ${ps.scoredCount} (${ps.belowKkmPct}%)</td>
                   <td class="px-3 py-2 text-center font-semibold tabular-nums">${ps.avg.toFixed(2)}</td>
                 </tr>
@@ -839,7 +845,7 @@
                 <tr class="hover:bg-[#fbf8f1]">
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center tabular-nums">${idx + 1}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(ps.namaId)} <span class="arabic-font text-sm text-[#0f4c3a] ml-1">(${escapeHtml(ps.namaArab)})</span></td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center tabular-nums font-semibold">${ps.kkm}${ps.isManualKkm ? ' (Manual)' : ''}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center tabular-nums font-semibold">${ps.kkm}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3]">${ps.classCodes.map(c => `<span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-[#fbf8f1] border border-[#e7dcc3] font-semibold text-[#0f4c3a]">${escapeHtml(c)}</span>`).join('')}</td>
                   <td class="px-3 py-2 border-r border-[#e7dcc3] text-center font-bold text-rose-700 tabular-nums">${ps.belowKkmCount} / ${ps.scoredCount} (${ps.belowKkmPct}%)</td>
                   <td class="px-3 py-2 text-center font-semibold tabular-nums">${ps.avg.toFixed(2)}</td>
@@ -1005,7 +1011,7 @@
               <tr>
                 <td class="text-center">${i + 1}</td>
                 <td class="font-semibold">${escapeHtml(ps.namaId)}</td>
-                <td class="text-center">${ps.kkm}${ps.isManualKkm ? ' (M)' : ''}</td>
+                <td class="text-center">${ps.kkm}</td>
                 <td>${escapeHtml(ps.classCodes.join(', '))}</td>
                 <td class="text-center font-bold">${ps.belowKkmCount}/${ps.scoredCount} (${ps.belowKkmPct}%)</td>
                 <td class="text-center">${ps.avg.toFixed(2)}</td>
@@ -1069,7 +1075,7 @@
               <tr>
                 <td class="text-center">${i + 1}</td>
                 <td class="font-mono">${escapeHtml(st.nisn || '-')}</td>
-                <td class="font-semibold">${escapeHtml(st.nama)}</td>
+                <td class="font-semibold">${escapeHtml(fmtStudentNameUpper(st.nama))}</td>
                 <td class="text-center font-bold">${st.missingScoredSubs.length}</td>
                 <td>${escapeHtml(st.missingScoredSubs.map(x => x.namaId).join(', '))}</td>
               </tr>
@@ -1089,7 +1095,7 @@
               <tr>
                 <td class="text-center">${i + 1}</td>
                 <td class="font-mono">${escapeHtml(st.nisn || '-')}</td>
-                <td class="font-semibold">${escapeHtml(st.nama)}</td>
+                <td class="font-semibold">${escapeHtml(fmtStudentNameUpper(st.nama))}</td>
                 <td class="text-center font-bold">${st.avg.toFixed(2)}</td>
                 <td class="text-center arabic-font text-sm">${escapeHtml(st.predikat)}</td>
                 <td class="text-center">${(st.avg - rep.kkmDefault).toFixed(2)}</td>
@@ -1111,7 +1117,7 @@
               <tr>
                 <td class="text-center">${i + 1}</td>
                 <td class="font-mono">${escapeHtml(st.nisn || '-')}</td>
-                <td class="font-semibold">${escapeHtml(st.nama)}</td>
+                <td class="font-semibold">${escapeHtml(fmtStudentNameUpper(st.nama))}</td>
                 <td class="text-center font-bold">${st.belowKkmSubs.length}</td>
                 <td>${escapeHtml(st.belowKkmSubs.map(b => `${b.namaId}: ${b.score} (KKM ${b.kkm})`).join('; '))}</td>
               </tr>
@@ -1131,7 +1137,7 @@
               <tr>
                 <td class="text-center">${i + 1}</td>
                 <td class="font-semibold">${escapeHtml(ps.namaId)}</td>
-                <td class="text-center">${ps.kkm}${ps.isManualKkm ? ' (Manual)' : ''}</td>
+                <td class="text-center">${ps.kkm}</td>
                 <td class="text-center font-bold">${ps.belowKkmCount}/${ps.scoredCount} (${ps.belowKkmPct}%)</td>
                 <td class="text-center">${ps.avg.toFixed(2)}</td>
               </tr>

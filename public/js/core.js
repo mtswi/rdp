@@ -373,7 +373,11 @@ function getMissingScoresForStudent(student) {
 }
 
 // ===================== HELPERS =====================
-const RDP_ASSET_VERSION = '4.0.10';
+const RDP_ASSET_VERSION = '4.0.11';
+
+function formatStudentNameUpper(name) {
+  return String(name ?? '').trim().toUpperCase();
+}
 
 function buildPrintHeadHtml(titleText) {
   const baseOrigin = location.origin || '';

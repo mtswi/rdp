@@ -78,7 +78,7 @@ async function openRaporInNewTab(studentsList, autoPrint = false) {
     return renderSingleRaporSheet(st, idx === studentsList.length - 1, printAssets, classRankMap);
   }).join('');
   const titleText = studentsList.length === 1
-    ? `Rapor_${studentsList[0].nama}_${studentsList[0].kelas}`
+    ? `Rapor_${formatStudentNameUpper(studentsList[0].nama)}_${studentsList[0].kelas}`
     : `Rapor_Kelas_${state.selectedRaporKelas}_${studentsList.length}_Santri`;
 
   const docHtml = `<!DOCTYPE html>
@@ -364,7 +364,7 @@ function renderRankingTableBodyHtml(sortedRows, kkm) {
     return `
       <tr class="hover:bg-[#fbf8f1]">
         <td class="text-center tabular-nums">${idx + 1}</td>
-        <td class="text-left font-semibold text-slate-900">${escapeHtml(r.nama)}${incompleteBadge}</td>
+        <td class="text-left font-semibold text-slate-900">${escapeHtml(formatStudentNameUpper(r.nama))}${incompleteBadge}</td>
         ${fmtAvgCell(r.avgUmum)}
         ${fmtAvgCell(r.avgSyari)}
         <td class="text-center tabular-nums font-semibold">${r.totalWeighted !== null && r.totalWeighted !== undefined ? r.totalWeighted : '–'}</td>
@@ -552,7 +552,12 @@ async function openCetakRankingTab(autoPrint = false) {
   const sheetHtml = renderRankingSheetHtml(kelasKode, rows, sortKey, sortDir, printAssets, 'sortRankingTable', false);
   const initialSortLabel = getRankingSortLabel(sortKey, sortDir);
 
-  const initialPayloadJson = JSON.stringify({ rows, sortKey, sortDir, kkm })
+  const initialPayloadJson = JSON.stringify({
+    rows: rows.map(r => ({ ...r, nama: formatStudentNameUpper(r.nama) })),
+    sortKey,
+    sortDir,
+    kkm
+  })
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e')
     .replace(/\u2028/g, '\\u2028')
@@ -759,7 +764,7 @@ async function openCetakRankingTab(autoPrint = false) {
     <div>
       <div class="font-bold text-[#0f4c3a]">Daftar Ranking Kelas ${escapeHtml(kelasKode)} (${rows.length} santri) • ${escapeHtml(m.nama)}</div>
       <div class="text-[11px] text-slate-500">Klik header kolom tabel untuk mengurutkan. Urutan aktif: <strong id="ranking-sort-status" class="text-[#0f4c3a]">${escapeHtml(initialSortLabel)}</strong></div>
-      ${incompleteRows.length > 0 ? `<div class="mt-1 text-[11px] text-amber-800 font-semibold">⚠ ${incompleteRows.length} santri belum memiliki nilai lengkap pada ${rows[0].classScoredCount} mapel kelas (${incompleteRows.slice(0, 3).map(r => escapeHtml(r.nama) + ' ' + r.scoredCount + '/' + r.classScoredCount).join(', ')}${incompleteRows.length > 3 ? `, +${incompleteRows.length - 3} lainnya` : ''}).</div>` : ''}
+      ${incompleteRows.length > 0 ? `<div class="mt-1 text-[11px] text-amber-800 font-semibold">⚠ ${incompleteRows.length} santri belum memiliki nilai lengkap pada ${rows[0].classScoredCount} mapel kelas (${incompleteRows.slice(0, 3).map(r => escapeHtml(formatStudentNameUpper(r.nama)) + ' ' + r.scoredCount + '/' + r.classScoredCount).join(', ')}${incompleteRows.length > 3 ? `, +${incompleteRows.length - 3} lainnya` : ''}).</div>` : ''}
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-[#136048] bg-emerald-50 text-[#0f4c3a] font-semibold cursor-pointer" title="Perkecil jarak baris & ukuran font tabel bila perlu agar muat 1 halaman A4">
@@ -862,7 +867,7 @@ async function openCetakRankingTab(autoPrint = false) {
             : '';
           return '<tr class="hover:bg-[#fbf8f1]">' +
             '<td class="text-center tabular-nums">' + (idx + 1) + '</td>' +
-            '<td class="text-left font-semibold text-slate-900">' + esc(r.nama) + incompleteBadge + '</td>' +
+            '<td class="text-left font-semibold text-slate-900">' + esc(String(r.nama || '').trim().toUpperCase()) + incompleteBadge + '</td>' +
             fmtCell(r.avgUmum, '') +
             fmtCell(r.avgSyari, '') +
             '<td class="text-center tabular-nums font-semibold">' + (r.totalWeighted !== null && r.totalWeighted !== undefined ? r.totalWeighted : '–') + '</td>' +
@@ -1115,7 +1120,7 @@ function renderSingleRaporSheet(s, isLastPage, printAssets = null, classRankMap 
           <h2 class="text-center text-[32px] font-bold mb-2 leading-none">صحيفة الدرجات</h2>
 
           <div class="grid grid-cols-2 gap-x-6 gap-y-0.5 text-[16.5px] mb-2 px-3 py-1.5 rounded border border-slate-800 leading-tight">
-            <div class="flex justify-between"><span>الاسم :</span><span class="font-bold font-sans text-[13px] self-center">${escapeHtml(s.nama)}</span></div>
+            <div class="flex justify-between"><span>الاسم :</span><span class="font-bold font-sans text-[13px] self-center">${escapeHtml(formatStudentNameUpper(s.nama))}</span></div>
             <div class="flex justify-between"><span>الصف :</span><span class="font-bold">${escapeHtml(toArabicKelas(s.kelas))}</span></div>
             <div class="flex justify-between"><span>رقم القيد :</span><span class="font-bold">${escapeHtml(toArabicDigits(s.nisn))}</span></div>
             <div class="flex justify-between"><span>الفصل الدراسي :</span><span class="font-bold">${escapeHtml(raporSemesterArab)}</span></div>
@@ -1299,7 +1304,7 @@ function renderCetakRankingPage() {
           </div>
           <ul class="list-disc pl-5 space-y-0.5 text-amber-900">
             ${incompleteRows.slice(0, 5).map(r => `
-              <li><b>${escapeHtml(r.nama)}</b> (${r.scoredCount}/${r.classScoredCount} mapel${r.missingSubjectsLabel ? ` — kurang: ${escapeHtml(r.missingSubjectsLabel)}` : ''})</li>
+              <li><b>${escapeHtml(formatStudentNameUpper(r.nama))}</b> (${r.scoredCount}/${r.classScoredCount} mapel${r.missingSubjectsLabel ? ` — kurang: ${escapeHtml(r.missingSubjectsLabel)}` : ''})</li>
             `).join('')}
             ${incompleteRows.length > 5 ? `<li class="italic">+${incompleteRows.length - 5} santri lainnya belum lengkap</li>` : ''}
           </ul>
@@ -1374,7 +1379,7 @@ function renderRaporLokal() {
                   <tr class="hover:bg-[#fbf8f1]">
                     <td class="px-3 py-2 text-center">${idx + 1}</td>
                     <td class="px-3 py-2 font-mono text-slate-600">${escapeHtml(st.nisn)}</td>
-                    <td class="px-3 py-2 font-semibold text-slate-900">${escapeHtml(st.nama)}${incompleteBadge}</td>
+                    <td class="px-3 py-2 font-semibold text-slate-900">${escapeHtml(formatStudentNameUpper(st.nama))}${incompleteBadge}</td>
                     <td class="px-3 py-2">${(st.jk === 'Perempuan' || String(st.jk || '').toUpperCase() === 'P') ? 'P' : 'L'}</td>
                     <td class="px-3 py-2 text-center font-semibold tabular-nums">${hasAnyScore ? avg.toFixed(2) : '–'}</td>
                     <td class="px-3 py-2 text-center font-bold text-emerald-700">${hasAnyScore ? '#' + rank : '–'}</td>

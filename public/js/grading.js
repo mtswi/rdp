@@ -818,7 +818,6 @@ function renderPenilaian() {
   const filledCount = classStudents.filter(st => hasScoreValue(st.scores && st.scores[sub.id])).length;
   const fillPct = classStudents.length > 0 ? Math.round((filledCount / classStudents.length) * 100) : 0;
   const activeKkm = getSubjectKkm(sub);
-  const isKkmManual = hasSubjectKkmOverride(sub);
   const report = (state.nilaiUploadReport && state.nilaiUploadReport.kelasKode === kObj.kode && state.nilaiUploadReport.subId === sub.id)
     ? state.nilaiUploadReport
     : null;
@@ -837,7 +836,7 @@ function renderPenilaian() {
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
             <span>Pengampu: <b>${escapeHtml(curTeacher ? curTeacher.nama : '-')}</b></span>
             <span>&bull; Jam (الساعات): <b>${jamNum}</b></span>
-            <span>&bull; KKM: <b>${activeKkm}</b> <span class="text-[11px] text-slate-500">(${isKkmManual ? 'Manual Mapel' : 'Default'})</span></span>
+            <span>&bull; KKM: <b>${activeKkm}</b></span>
             <span>&bull; Terisi: <b id="penilaian-filled-count" class="tabular-nums text-[#0f4c3a]">${filledCount} / ${classStudents.length}</b> santri</span>
           </div>
           <div class="w-full max-w-xs h-1.5 rounded-full bg-[#efe7d6] overflow-hidden" aria-hidden="true">
@@ -1193,7 +1192,7 @@ async function downloadNilaiTemplate(subId, kelasKode) {
     aoa.push([
       idx + 1,
       sanitizeExcelCell(String(st.nisn || '')),
-      sanitizeExcelCell(String(st.nama || '')),
+      sanitizeExcelCell(formatStudentNameUpper(st.nama)),
       curVal
     ]);
   });

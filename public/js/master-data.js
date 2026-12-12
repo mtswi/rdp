@@ -810,9 +810,7 @@ function renderMapelSettings() {
                     <input id="sub-kkm-${sub.id}" type="number" min="0" max="100" placeholder="${defaultKkm}" value="${hasOv ? effKkm : ''}" aria-label="KKM ${escapeHtml(sub.namaId)}" ${isViewer ? 'disabled' : `onchange="updateSubject(${sub.id}, 'kkmOverride', this.value)"`} class="w-16 border ${hasOv ? 'border-[#136048] bg-emerald-50/70 font-bold text-[#0f4c3a]' : 'border-[#e7dcc3] bg-white text-slate-700'} rounded-lg px-1.5 py-0.5 text-center disabled:bg-slate-100 disabled:text-slate-600 tabular-nums" />
                     ${hasOv && !isViewer ? `<button id="sub-kkm-reset-${sub.id}" type="button" onclick="updateSubject(${sub.id}, 'kkmOverride', null)" title="Kembalikan ke KKM Default (${defaultKkm})" aria-label="Reset KKM ${escapeHtml(sub.namaId)} ke default" class="px-1.5 py-0.5 rounded border border-[#e7dcc3] bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 font-bold text-[11px]">↺</button>` : ''}
                   </div>
-                  <div class="mt-0.5 text-[10px] ${hasOv ? 'font-bold text-[#0f4c3a]' : 'text-slate-400'}">
-                    ${hasOv ? 'Manual' : `Default (${defaultKkm})`}
-                  </div>
+                  ${hasOv ? '' : `<div class="mt-0.5 text-[10px] text-slate-400">Default (${defaultKkm})</div>`}
                 </td>
                 <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">
                   <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${isAct ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">${isAct ? 'Aktif' : 'Nonaktif'}</span>

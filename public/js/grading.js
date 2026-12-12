@@ -64,6 +64,9 @@ function renderGuruDashboard() {
               <button type="button" onclick="navigate('legger')" class="w-full px-3 py-2 rounded-lg border border-[#e7dcc3] bg-white hover:bg-[#f3ead6] text-[#0f4c3a] text-xs font-semibold text-left transition flex items-center justify-between">
                 <span>Ledger Kelas (Excel)</span><span>&rarr;</span>
               </button>
+              <button type="button" onclick="navigate('laporan-pencapaian')" class="w-full px-3 py-2 rounded-lg border border-[#136048] bg-white hover:bg-[#f0f7f4] text-[#0f4c3a] text-xs font-bold text-left transition flex items-center justify-between">
+                <span>Laporan Pencapaian Santri</span><span>&rarr;</span>
+              </button>
             </div>
           </div>
         ` : ''}

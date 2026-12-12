@@ -123,6 +123,7 @@ const state = {
   statusSortDir: 'asc',
   raporPrintAll: false,
   raporSubTab: 'rapor',
+  laporanPencapaianMode: 'kelas',
   rankingSortKey: 'rank',
   rankingSortDir: 'asc',
   activitySearch: '',
@@ -372,7 +373,7 @@ function getMissingScoresForStudent(student) {
 }
 
 // ===================== HELPERS =====================
-const RDP_ASSET_VERSION = '4.0.9';
+const RDP_ASSET_VERSION = '4.0.10';
 
 function buildPrintHeadHtml(titleText) {
   const baseOrigin = location.origin || '';
@@ -1436,7 +1437,7 @@ function getAllowedPagesForCurrentMode() {
   if (state.mode === 'siswa') return ['siswa-rapor', 'siswa-profil', 'siswa-password'];
   if (state.mode === 'guru') {
     const base = ['dashboard', 'bobot', 'penilaian'];
-    if (getWaliKelasKode()) base.push('status-nilai-kelas', 'data-siswa', 'rapor-siswa', 'cetak-ranking', 'legger');
+    if (getWaliKelasKode()) base.push('status-nilai-kelas', 'data-siswa', 'rapor-siswa', 'cetak-ranking', 'legger', 'laporan-pencapaian');
     return base;
   }
   return null; // proktor/admin can access all pages
@@ -1452,7 +1453,7 @@ function navigate(page, extra = {}) {
   if (extra.kelas) state.selectedKelasMengajar = extra.kelas;
   if (extra.mapel) state.selectedMapelMengajar = extra.mapel;
   if (page === 'users') loadUsersList();
-  if (['rapor-siswa', 'cetak-ranking', 'legger', 'kejuaraan', 'status-nilai', 'status-nilai-kelas', 'pengampu-kelas', 'siswa-rapor', 'rilis-rapor', 'penilaian'].includes(page)) {
+  if (['rapor-siswa', 'cetak-ranking', 'legger', 'kejuaraan', 'laporan-pencapaian', 'status-nilai', 'status-nilai-kelas', 'pengampu-kelas', 'siswa-rapor', 'rilis-rapor', 'penilaian'].includes(page)) {
     refreshStateFromServer(true, page === 'penilaian');
   }
   if (window.innerWidth < 768) {

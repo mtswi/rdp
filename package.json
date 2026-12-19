@@ -1,5 +1,5 @@
 {
-  "name": "rdp-pesantren",
+  "name": "rdp",
   "version": "4.0.0",
   "description": "Rapor Digital Pesantren (RDP) with Node.js + SQLite",
   "main": "server.js",

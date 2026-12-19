@@ -22,7 +22,8 @@ const {
   normalizeWhatsAppNumber,
   parseScoreValue,
   parseAttendanceCount,
-  isDefaultImportPassword
+  isDefaultImportPassword,
+  buildBackupFilename
 } = require('./shared/validation');
 
 const HOST = process.env.HOST || '0.0.0.0';
@@ -976,11 +977,13 @@ const server = http.createServer(async (req, res) => {
       } finally {
         try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_) {}
       }
+      const { tahun: activeTahun, semester: activeSemester } = getActivePeriod();
+      const backupFilename = buildBackupFilename(activeTahun, activeSemester, 'db');
       res.writeHead(200, {
         ...SECURITY_HEADERS,
         'Cache-Control': 'no-store',
         'Content-Type': 'application/octet-stream',
-        'Content-Disposition': 'attachment; filename="rdp_backup.db"',
+        'Content-Disposition': `attachment; filename="${backupFilename}"`,
         'Content-Length': data.length
       });
       res.end(data);

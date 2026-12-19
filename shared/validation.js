@@ -165,6 +165,19 @@ function isDefaultImportPassword(pw) {
   return DEFAULT_IMPORT_PASSWORDS.has(String(pw ?? ''));
 }
 
+function buildBackupFilename(tahun, semester, ext = 'db') {
+  const safeTahun = String(tahun || '2026/2027')
+    .trim()
+    .replace(/[^0-9A-Za-z]+/g, '-')
+    .replace(/^-+|-+$/g, '') || '2026-2027';
+  const safeSemester = String(semester || 'Ganjil')
+    .trim()
+    .replace(/[^0-9A-Za-z]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'Ganjil';
+  const safeExt = String(ext || 'db').replace(/[^0-9A-Za-z]/g, '').toLowerCase() || 'db';
+  return `rdp_backup_${safeTahun}_${safeSemester}.${safeExt}`;
+}
+
 module.exports = {
   SESSION_TTL_MS,
   SESSION_TTL_SEC,
@@ -188,5 +201,6 @@ module.exports = {
   buildDefaultPredikatConfig,
   parseAndValidatePredikatConfig,
   DEFAULT_IMPORT_PASSWORDS,
-  isDefaultImportPassword
+  isDefaultImportPassword,
+  buildBackupFilename
 };

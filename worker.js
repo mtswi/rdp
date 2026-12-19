@@ -19,7 +19,8 @@ const {
   parseAttendanceCount,
   buildDefaultPredikatConfig,
   parseAndValidatePredikatConfig,
-  isDefaultImportPassword
+  isDefaultImportPassword,
+  buildBackupFilename
 } = validation;
 
 async function logActivity(db, userLike, activityText) {
@@ -1147,13 +1148,15 @@ async function handleRequest(request, env, ctx) {
             emitRowBackupSql(tbl, r, lines);
           }
         });
+        const profRow = results[0]?.results?.[0] || {};
+        const backupFilename = buildBackupFilename(profRow.tahun, profRow.semester, 'sql');
         return new Response(lines.join('\n'), {
           status: 200,
           headers: {
             ...SECURITY_HEADERS,
             'Cache-Control': 'no-store',
             'Content-Type': 'application/sql; charset=utf-8',
-            'Content-Disposition': 'attachment; filename="rdp_backup.sql"'
+            'Content-Disposition': `attachment; filename="${backupFilename}"`
           }
         });
       }

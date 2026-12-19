@@ -71,6 +71,20 @@ function renderStatusNilaiKelas() {
   `;
 }
 
+function getExpectedBackupFilename(ext = 'db') {
+  const p = (typeof state !== 'undefined' && state.pesantren) || {};
+  const safeTahun = String(p.tahun || '2026/2027')
+    .trim()
+    .replace(/[^0-9A-Za-z]+/g, '-')
+    .replace(/^-+|-+$/g, '') || '2026-2027';
+  const safeSemester = String(p.semester || 'Ganjil')
+    .trim()
+    .replace(/[^0-9A-Za-z]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'Ganjil';
+  const safeExt = String(ext || 'db').replace(/[^0-9A-Za-z]/g, '').toLowerCase() || 'db';
+  return `rdp_backup_${safeTahun}_${safeSemester}.${safeExt}`;
+}
+
 async function downloadDatabaseBackup() {
   if (isViewerRole()) {
     showToast('Mode Viewer (Hanya Lihat): unduh backup database dinonaktifkan demi keamanan data.', 'warning');
@@ -92,7 +106,7 @@ async function downloadDatabaseBackup() {
     }
     const cd = res.headers.get('content-disposition') || '';
     const m = cd.match(/filename="([^"]+)"/i);
-    const filename = (m && m[1]) ? m[1] : 'rdp_backup.db';
+    const filename = (m && m[1]) ? m[1] : getExpectedBackupFilename('db');
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -101,7 +115,7 @@ async function downloadDatabaseBackup() {
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 5000);
-    showToast('Backup database berhasil diunduh!');
+    showToast(`Backup database berhasil diunduh (${filename})!`);
   } catch (err) {
     console.warn('Backup download failed:', err);
     showToast('Gagal terhubung ke server saat mengunduh backup');
@@ -328,11 +342,18 @@ function renderRilisRaporAdmin() {
 
 function renderBackup() {
   const isViewer = isViewerRole();
+  const p = (typeof state !== 'undefined' && state.pesantren) || {};
+  const dbName = getExpectedBackupFilename('db');
+  const sqlName = getExpectedBackupFilename('sql');
   return `
     ${renderPageHeader('Backup Database', 'Unduh salinan lengkap database aplikasi (tanpa token sesi aktif) untuk arsip keamanan.')}
     <div class="rdp-card p-5 max-w-lg space-y-3 text-xs">
       <h2 class="font-bold text-sm text-[#0f4c3a]">Backup Database RDP</h2>
       <p class="text-slate-600 leading-relaxed">Unduh salinan lengkap database (format <code>.db</code> di server lokal atau <code>.sql</code> di Cloudflare D1) yang berisi profil pesantren, kelas, guru, mapel, santri, dan nilai (tanpa token sesi aktif).</p>
+      <div class="rounded-lg border border-[#e7dcc3] bg-[#fbf8f1] px-3 py-2.5 text-slate-700 space-y-1">
+        <div>Periode aktif: <b class="text-[#0f4c3a]">${escapeHtml(p.tahun || '2026/2027')} — Semester ${escapeHtml(p.semester || 'Ganjil')}</b></div>
+        <div>Nama file otomatis: <code class="font-semibold text-[#0f4c3a]">${escapeHtml(dbName)}</code> / <code class="font-semibold text-[#0f4c3a]">${escapeHtml(sqlName)}</code></div>
+      </div>
       ${isViewer ? `
         <div class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 text-sky-900 font-medium">
           Mode Viewer (Hanya Lihat): unduh backup database lengkap dinonaktifkan demi keamanan kredensial pengguna.

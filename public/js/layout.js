@@ -67,7 +67,7 @@ function renderMobileBottomNav() {
       { label: 'Menu', action: 'toggleSidebar()', icon: svgIcons.menu, active: state.sidebarOpenMobile },
       { label: 'Beranda', action: "navigate('dashboard')", icon: svgIcons.dash, active: state.page === 'dashboard' },
       { label: 'Santri', action: "navigate('data-siswa')", icon: svgIcons.users, active: state.page === 'data-siswa' },
-      { label: 'Rapor', action: "navigate('rapor-siswa')", icon: svgIcons.book, active: ['rapor-siswa', 'cetak-ranking', 'legger', 'kejuaraan', 'laporan-pencapaian'].includes(state.page) },
+      { label: 'Rapor', action: "navigate('rapor-siswa')", icon: svgIcons.book, active: ['rapor-siswa', 'cetak-ranking', 'legger', 'kejuaraan', 'laporan-pencapaian', 'pengambilan-rapor'].includes(state.page) },
       { label: 'Status', action: "navigate('status-nilai')", icon: svgIcons.cls, active: state.page === 'status-nilai' }
     ];
   } else if (state.mode === 'siswa') {
@@ -85,7 +85,7 @@ function renderMobileBottomNav() {
       { label: 'Input Nilai', action: "navigate('penilaian')", icon: svgIcons.cls, active: state.page === 'penilaian' }
     ];
     if (waliKelas) {
-      items.push({ label: `Wali ${escapeHtml(waliKelas)}`, action: "navigate('status-nilai-kelas')", icon: svgIcons.book, active: ['status-nilai-kelas', 'rapor-siswa', 'cetak-ranking', 'data-siswa', 'legger', 'laporan-pencapaian'].includes(state.page) });
+      items.push({ label: `Wali ${escapeHtml(waliKelas)}`, action: "navigate('status-nilai-kelas')", icon: svgIcons.book, active: ['status-nilai-kelas', 'rapor-siswa', 'cetak-ranking', 'data-siswa', 'legger', 'laporan-pencapaian', 'pengambilan-rapor'].includes(state.page) });
     }
   }
 
@@ -135,6 +135,7 @@ function renderSidebar() {
         { label: 'Ledger Excel', page: 'legger' },
         { label: 'Kejuaraan', page: 'kejuaraan' },
         { label: 'Laporan Pencapaian', page: 'laporan-pencapaian' },
+        { label: 'Pengambilan Rapor', page: 'pengambilan-rapor' },
         { label: 'Status Nilai', page: 'status-nilai' }
       ])}
       ${navGroup('admin_menu', 'Admin', svgIcons.shield, [
@@ -221,7 +222,8 @@ function renderSidebar() {
           { label: 'Rapor Santri (PDF)', page: 'rapor-siswa' },
           { label: 'Cetak Ranking', page: 'cetak-ranking' },
           { label: 'Ledger Kelas (Excel)', page: 'legger' },
-          { label: 'Laporan Pencapaian', page: 'laporan-pencapaian' }
+          { label: 'Laporan Pencapaian', page: 'laporan-pencapaian' },
+          { label: 'Pengambilan Rapor', page: 'pengambilan-rapor' }
         ])}
       ` : ''}
       <div class="mt-2 pt-2 border-t border-white/10">
@@ -255,6 +257,7 @@ const PAGE_META = {
   legger: { title: 'Ledger Excel' },
   kejuaraan: { title: 'Kejuaraan & SK' },
   'laporan-pencapaian': { title: 'Laporan Pencapaian Santri' },
+  'pengambilan-rapor': { title: 'Daftar Pengambilan Rapor' },
   'status-nilai': { title: 'Status Pengumpulan Nilai' },
   'rilis-rapor': { title: 'Rilis Rapor Santri' },
   'info-admin': { title: 'Informasi Admin' },
@@ -310,6 +313,7 @@ function renderPage() {
   else if (state.page === 'legger') el.innerHTML = renderLeggerPage();
   else if (state.page === 'kejuaraan') el.innerHTML = renderKejuaraanPage();
   else if (state.page === 'laporan-pencapaian') el.innerHTML = renderLaporanPencapaianPage();
+  else if (state.page === 'pengambilan-rapor') el.innerHTML = renderPengambilanRaporPage();
   else if (state.page === 'status-nilai') el.innerHTML = renderStatusNilai();
   else if (state.page === 'rilis-rapor') el.innerHTML = renderRilisRaporAdmin();
   else if (state.page === 'info-admin') el.innerHTML = renderInformasiAdmin();

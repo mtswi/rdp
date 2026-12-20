@@ -151,7 +151,7 @@ function renderSidebar() {
     `;
   } else if (state.mode === 'siswa') {
     nav.innerHTML = `
-      <div class="sidebar-section-label px-4 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-white/45">Portal Santri / Siswa</div>
+      <div class="sidebar-section-label px-4 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-white/70">Portal Santri / Siswa</div>
       ${navItem('Rapor Saya (PDF)', 'siswa-rapor', svgIcons.book, state.page === 'siswa-rapor')}
       ${navItem('Cek Data Diri', 'siswa-profil', svgIcons.users, state.page === 'siswa-profil')}
       ${navItem('Ganti Password', 'siswa-password', svgIcons.key, state.page === 'siswa-password')}
@@ -210,10 +210,11 @@ function renderSidebar() {
 
     nav.innerHTML = `
       ${navItem('Dashboard', 'dashboard', svgIcons.dash, state.page === 'dashboard')}
-      <div class="sidebar-section-label px-4 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-white/45">Kelas Mengajar (${mine.length})</div>
-      ${mine.length === 0 ? `<div class="sidebar-text px-4 py-2 text-xs text-white/50 italic">Belum ada kelas ditugaskan</div>` : tingkatGroups.map(renderGuruTingkatGroup).join('')}
+      ${navItem('Bobot Penilaian', 'bobot', svgIcons.cog, state.page === 'bobot')}
+      <div class="sidebar-section-label px-4 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-white/70">Kelas Mengajar (${mine.length})</div>
+      ${mine.length === 0 ? `<div class="sidebar-text px-4 py-2 text-xs text-white/65 italic">Belum ada kelas ditugaskan</div>` : tingkatGroups.map(renderGuruTingkatGroup).join('')}
       ${waliKelas ? `
-        <div class="sidebar-section-label px-4 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-white/45">Wali Kelas (${escapeHtml(waliKelas)})</div>
+        <div class="sidebar-section-label px-4 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-white/70">Wali Kelas (${escapeHtml(waliKelas)})</div>
         ${navGroup('kelas_menu', 'Kelas', svgIcons.cls, [
           { label: 'Status Nilai', page: 'status-nilai-kelas' }
         ])}
@@ -234,7 +235,6 @@ function renderSidebar() {
     `;
   }
   syncSidebarView();
-  renderMobileBottomNav();
 }
 
 // ===================== PAGE ROUTER =====================
@@ -262,7 +262,6 @@ const PAGE_META = {
   'rilis-rapor': { title: 'Rilis Rapor Santri' },
   'info-admin': { title: 'Informasi Admin' },
   backup: { title: 'Backup Database' },
-  'siswa-dashboard': { title: 'Beranda Santri' },
   'siswa-rapor': { title: 'Rapor Saya' },
   'siswa-profil': { title: 'Cek Data Diri' },
   'siswa-password': { title: 'Ganti Password' }
@@ -293,8 +292,17 @@ function renderPage() {
       || state.page.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   }
 
+  document.querySelectorAll('#guru-header-tabs [data-guru-tab]').forEach(btn => {
+    const isAct = state.mode === 'guru' && btn.dataset.guruTab === state.page;
+    btn.classList.toggle('bg-[#0f4c3a]', isAct);
+    btn.classList.toggle('text-[#f3e3b0]', isAct);
+    btn.classList.toggle('text-slate-700', !isAct);
+    btn.classList.toggle('hover:bg-slate-100', !isAct);
+    if (isAct) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  });
+
   if (state.page === 'dashboard') el.innerHTML = state.mode === 'proktor' ? renderProktorDashboard() : renderGuruDashboard();
-  else if (state.page === 'siswa-dashboard') el.innerHTML = renderSiswaDashboard();
   else if (state.page === 'siswa-rapor') el.innerHTML = renderSiswaRapor();
   else if (state.page === 'users') el.innerHTML = renderUsersManagement();
   else if (state.page === 'profil') el.innerHTML = renderProfilPesantren();
@@ -321,16 +329,59 @@ function renderPage() {
   else el.innerHTML = `<div class="bg-white rounded border border-[#e7dcc3] p-6 text-xs"><h2 class="font-bold text-sm mb-2 capitalize">${escapeHtml(state.page)}</h2><button onclick="navigate('dashboard')" class="px-3 py-1.5 rounded bg-[#136048] text-white font-semibold">Kembali ke Dashboard</button></div>`;
 }
 
-function updateSearchAndRender(inputId, stateKey, val) {
-  const cur = document.getElementById(inputId);
-  const pos = cur && typeof cur.selectionStart === 'number' ? cur.selectionStart : String(val || '').length;
-  state[stateKey] = val;
-  renderPage();
-  const next = document.getElementById(inputId);
-  if (next) {
-    next.focus();
-    try { next.setSelectionRange(pos, pos); } catch (_) {}
+let _searchRenderTimer = null;
+function applyPartialSearchUpdate(stateKey) {
+  if (stateKey === 'usersSearch') {
+    const box = document.getElementById('users-results-box');
+    if (box && typeof renderUsersResultsHtml === 'function') {
+      box.innerHTML = renderUsersResultsHtml();
+      return true;
+    }
+  } else if (stateKey === 'statusSearch') {
+    const box = document.getElementById('status-nilai-results-box');
+    if (box && typeof renderStatusNilaiResultsHtml === 'function') {
+      box.innerHTML = renderStatusNilaiResultsHtml();
+      return true;
+    }
+  } else if (stateKey === 'activitySearch') {
+    const box = document.getElementById('activity-results-box');
+    if (box && typeof renderActivityResultsHtml === 'function') {
+      box.innerHTML = renderActivityResultsHtml();
+      return true;
+    }
+  } else if (stateKey === 'siswaSearch') {
+    const box = document.getElementById('siswa-results-box');
+    if (box && typeof renderSiswaResultsHtml === 'function') {
+      box.innerHTML = renderSiswaResultsHtml();
+      return true;
+    }
   }
+  return false;
+}
+
+function updateSearchAndRender(inputId, stateKey, val) {
+  state[stateKey] = val;
+  if (stateKey === 'usersSearch') state.usersPage = 1;
+  const cur = document.getElementById(inputId);
+  if (cur && val === '' && cur.value !== '') {
+    cur.value = '';
+  }
+  if (_searchRenderTimer) clearTimeout(_searchRenderTimer);
+  const delay = val === '' ? 0 : 120;
+  const run = () => {
+    _searchRenderTimer = null;
+    if (applyPartialSearchUpdate(stateKey)) return;
+    const active = document.getElementById(inputId);
+    const pos = active && typeof active.selectionStart === 'number' ? active.selectionStart : String(val || '').length;
+    renderPage();
+    const next = document.getElementById(inputId);
+    if (next) {
+      next.focus();
+      try { next.setSelectionRange(pos, pos); } catch (_) {}
+    }
+  };
+  if (delay === 0) run();
+  else _searchRenderTimer = setTimeout(run, delay);
 }
 
 function renderPageHeader(title, subtitle = '', rightHtml = '') {

@@ -10,36 +10,6 @@ function onSiswaKelasChange(kelas) {
   renderPage();
 }
 
-function parseCsvLine(line) {
-  const result = [];
-  let cur = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQuotes) {
-      if (ch === '"' && line[i + 1] === '"') {
-        cur += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        cur += ch;
-      }
-    } else {
-      if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === ',') {
-        result.push(cur.trim());
-        cur = '';
-      } else {
-        cur += ch;
-      }
-    }
-  }
-  result.push(cur.trim());
-  return result;
-}
-
 let _studentModalState = null;
 
 function closeStudentActionModal() {
@@ -323,6 +293,120 @@ async function restoreMutatedStudent(studentId) {
   }
 }
 
+function renderSiswaResultsHtml() {
+  const waliKelas = getWaliKelasKode();
+  const kelas = waliKelas || state.selectedSiswaKelas;
+  const viewTab = state.siswaViewTab === 'mutasi' ? 'mutasi' : 'aktif';
+  const classStudents = kelas ? state.students.filter(s => s.kelas === kelas) : [];
+  const allMutated = state.mutatedStudents || [];
+  const scopedMutated = kelas ? allMutated.filter(s => s.kelas === kelas) : allMutated;
+  const qSiswa = String(state.siswaSearch || '').trim().toLowerCase();
+  const visibleStudents = qSiswa
+    ? classStudents.filter(s =>
+        String(s.nama || '').toLowerCase().includes(qSiswa) ||
+        String(s.nis || '').toLowerCase().includes(qSiswa) ||
+        String(s.nisn || '').toLowerCase().includes(qSiswa)
+      )
+    : classStudents;
+  const visibleMutated = qSiswa
+    ? scopedMutated.filter(s =>
+        String(s.nama || '').toLowerCase().includes(qSiswa) ||
+        String(s.nis || '').toLowerCase().includes(qSiswa) ||
+        String(s.nisn || '').toLowerCase().includes(qSiswa) ||
+        String(s.mutasiCatatan || '').toLowerCase().includes(qSiswa)
+      )
+    : scopedMutated;
+  const isAdmin = state.mode === 'proktor' && (!state.authUser || state.authUser.role === 'admin');
+  const activeSemesterLabel = `${state.pesantren?.semester || 'Ganjil'} • ${state.pesantren?.tahun || ''}`;
+  if (viewTab === 'mutasi') {
+    return `
+        <div class="rdp-table-wrap rounded-lg border border-[#e7dcc3]">
+          <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
+            <thead>
+              <tr class="bg-[#fbf8f1] border-b border-[#e7dcc3] font-bold text-[#0f4c3a]">
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center w-10">No</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">NISN</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Nama Santri</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">Kelas Asal</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Tgl Mutasi</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Catatan / Tujuan</th>
+                ${isAdmin ? '<th class="px-3 py-2.5 text-center w-36">Aksi</th>' : ''}
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#e7dcc3]">
+              ${visibleMutated.length === 0 ? `
+                <tr><td colspan="${isAdmin ? 7 : 6}" class="px-4 py-8 text-center text-slate-500 italic">
+                  Tidak ada santri berstatus mutasi keluar pada ${escapeHtml(activeSemesterLabel)}${kelas ? ` untuk Kelas ${escapeHtml(kelas)}` : ''}.
+                </td></tr>
+              ` : visibleMutated.map((s, i) => `
+                <tr class="hover:bg-[#fbf8f1]">
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${i + 1}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono">${escapeHtml(s.nisn || '-')}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(s.nama)}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center font-semibold text-[#0f4c3a]">${escapeHtml(s.kelas)}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono text-slate-600">${escapeHtml(s.mutasiTanggal || '-')}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-slate-700">${escapeHtml(s.mutasiCatatan || '-')}</td>
+                  ${isAdmin ? `
+                    <td class="px-3 py-2 text-center whitespace-nowrap">
+                      <button type="button" onclick="restoreMutatedStudent(${s.id})" class="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-semibold transition">Aktifkan Kembali</button>
+                    </td>
+                  ` : ''}
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+    `;
+  }
+  return `
+        <div class="rdp-table-wrap rounded-lg border border-[#e7dcc3]">
+          <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
+            <thead>
+              <tr class="bg-[#fbf8f1] border-b border-[#e7dcc3] font-bold text-[#0f4c3a]">
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center w-10">No</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">NIS</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">NISN</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Nama</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">L/P</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Tempat, Tgl Lahir</th>
+                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Alamat</th>
+                <th class="px-3 py-2.5 ${isAdmin ? 'border-r border-[#e7dcc3]' : ''}">Nama Ayah / Wali</th>
+                ${isAdmin ? '<th class="px-3 py-2.5 text-center w-44">Aksi</th>' : ''}
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#e7dcc3]">
+              ${visibleStudents.length === 0 ? `
+                <tr><td colspan="${isAdmin ? 9 : 8}" class="px-4 py-8 text-center text-slate-500">
+                  ${!kelas
+                    ? 'Silakan pilih <b>Tingkat</b> dan <b>Kelas</b> terlebih dahulu.'
+                    : (qSiswa
+                      ? `Tidak ada santri yang cocok dengan pencarian "<b>${escapeHtml(state.siswaSearch)}</b>". <button type="button" onclick="updateSearchAndRender('siswa-search-input', 'siswaSearch', '')" class="ml-2 underline font-semibold text-[#0f4c3a]">Reset</button>`
+                      : `Belum ada santri aktif di Kelas ${escapeHtml(kelas)}.${isAdmin ? ' Gunakan <b>+ Tambah / Mutasi Masuk</b> atau <b>Upload Data (.xlsx)</b> untuk menambahkan.' : ''}`)}
+                </td></tr>
+              ` : visibleStudents.map((s, i) => `
+                <tr class="hover:bg-[#fbf8f1]">
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${i + 1}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono">${escapeHtml(s.nis || '-')}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono">${escapeHtml(s.nisn || '-')}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(s.nama)}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${s.jk === 'Perempuan' || s.jk === 'P' ? 'P' : 'L'}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3]">${escapeHtml(s.tempatLahir || '-')}, ${escapeHtml(s.tglLahir || '-')}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3]">${escapeHtml(s.alamat || '-')}</td>
+                  <td class="px-3 py-2 ${isAdmin ? 'border-r border-[#e7dcc3]' : ''}">${escapeHtml(s.wali && s.wali !== '-' ? s.wali : (s.ayah || '-'))}</td>
+                  ${isAdmin ? `
+                    <td class="px-3 py-2 text-center whitespace-nowrap space-x-1">
+                      <button type="button" onclick="openMoveStudentModal(${s.id})" class="px-2 py-1 rounded-lg border border-[#136048] bg-white hover:bg-emerald-50 text-[#0f4c3a] font-semibold transition">Pindah Kelas</button>
+                      <button type="button" onclick="openMutasiKeluarModal(${s.id})" class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold transition">Mutasi Keluar</button>
+                    </td>
+                  ` : ''}
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+  `;
+}
+
 function renderDataSiswa() {
   const waliKelas = getWaliKelasKode();
   if (waliKelas) {
@@ -415,6 +499,10 @@ function renderDataSiswa() {
         <div class="flex flex-wrap items-center gap-2">
           ${isAdmin ? `
             <button type="button" onclick="downloadStudentTemplate()" ${!kelas ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 font-semibold disabled:opacity-50">Download Template (.xlsx)</button>
+          ` : (isViewerRole() ? `
+            <button type="button" disabled class="px-3 py-1.5 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] font-semibold opacity-50 cursor-not-allowed">Download Template (.xlsx)</button>
+          ` : '')}
+          ${isAdmin ? `
             <label class="${kelas ? 'cursor-pointer' : 'opacity-50 pointer-events-none'} px-3 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">
               Upload Data (.xlsx)
               <input type="file" aria-label="Upload data santri Excel" accept=".xlsx,.xls,.csv" onchange="handleStudentUpload(event)" class="hidden" ${!kelas ? 'disabled' : ''} />
@@ -428,95 +516,15 @@ function renderDataSiswa() {
         </div>
       </div>
 
-      ${viewTab === 'mutasi' ? `
-        <div class="rdp-table-wrap rounded-lg border border-[#e7dcc3]">
-          <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
-            <thead>
-              <tr class="bg-[#fbf8f1] border-b border-[#e7dcc3] font-bold text-[#0f4c3a]">
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center w-10">No</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">NISN</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Nama Santri</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">Kelas Asal</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Tgl Mutasi</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Catatan / Tujuan</th>
-                ${isAdmin ? '<th class="px-3 py-2.5 text-center w-36">Aksi</th>' : ''}
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-[#e7dcc3]">
-              ${visibleMutated.length === 0 ? `
-                <tr><td colspan="${isAdmin ? 7 : 6}" class="px-4 py-8 text-center text-slate-500 italic">
-                  Tidak ada santri berstatus mutasi keluar pada ${escapeHtml(activeSemesterLabel)}${kelas ? ` untuk Kelas ${escapeHtml(kelas)}` : ''}.
-                </td></tr>
-              ` : visibleMutated.map((s, i) => `
-                <tr class="hover:bg-[#fbf8f1]">
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${i + 1}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono">${escapeHtml(s.nisn || '-')}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(s.nama)}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center font-semibold text-[#0f4c3a]">${escapeHtml(s.kelas)}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono text-slate-600">${escapeHtml(s.mutasiTanggal || '-')}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-slate-700">${escapeHtml(s.mutasiCatatan || '-')}</td>
-                  ${isAdmin ? `
-                    <td class="px-3 py-2 text-center whitespace-nowrap">
-                      <button type="button" onclick="restoreMutatedStudent(${s.id})" class="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-semibold transition">Aktifkan Kembali</button>
-                    </td>
-                  ` : ''}
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      ` : `
-        <div class="rdp-table-wrap rounded-lg border border-[#e7dcc3]">
-          <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
-            <thead>
-              <tr class="bg-[#fbf8f1] border-b border-[#e7dcc3] font-bold text-[#0f4c3a]">
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center w-10">No</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">NIS</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">NISN</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Nama</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">L/P</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Tempat, Tgl Lahir</th>
-                <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Alamat</th>
-                <th class="px-3 py-2.5 ${isAdmin ? 'border-r border-[#e7dcc3]' : ''}">Nama Ayah / Wali</th>
-                ${isAdmin ? '<th class="px-3 py-2.5 text-center w-44">Aksi</th>' : ''}
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-[#e7dcc3]">
-              ${visibleStudents.length === 0 ? `
-                <tr><td colspan="${isAdmin ? 9 : 8}" class="px-4 py-8 text-center text-slate-500">
-                  ${!kelas
-                    ? 'Silakan pilih <b>Tingkat</b> dan <b>Kelas</b> terlebih dahulu.'
-                    : (qSiswa
-                      ? `Tidak ada santri yang cocok dengan pencarian "<b>${escapeHtml(state.siswaSearch)}</b>". <button type="button" onclick="updateSearchAndRender('siswa-search-input', 'siswaSearch', '')" class="ml-2 underline font-semibold text-[#0f4c3a]">Reset</button>`
-                      : `Belum ada santri aktif di Kelas ${escapeHtml(kelas)}.${isAdmin ? ' Gunakan <b>+ Tambah / Mutasi Masuk</b> atau <b>Upload Data (.xlsx)</b> untuk menambahkan.' : ''}`)}
-                </td></tr>
-              ` : visibleStudents.map((s, i) => `
-                <tr class="hover:bg-[#fbf8f1]">
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${i + 1}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono">${escapeHtml(s.nis || '-')}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono">${escapeHtml(s.nisn || '-')}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(s.nama)}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${s.jk === 'Perempuan' || s.jk === 'P' ? 'P' : 'L'}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3]">${escapeHtml(s.tempatLahir || '-')}, ${escapeHtml(s.tglLahir || '-')}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3]">${escapeHtml(s.alamat || '-')}</td>
-                  <td class="px-3 py-2 ${isAdmin ? 'border-r border-[#e7dcc3]' : ''}">${escapeHtml(s.wali && s.wali !== '-' ? s.wali : (s.ayah || '-'))}</td>
-                  ${isAdmin ? `
-                    <td class="px-3 py-2 text-center whitespace-nowrap space-x-1">
-                      <button type="button" onclick="openMoveStudentModal(${s.id})" class="px-2 py-1 rounded-lg border border-[#136048] bg-white hover:bg-emerald-50 text-[#0f4c3a] font-semibold transition">Pindah Kelas</button>
-                      <button type="button" onclick="openMutasiKeluarModal(${s.id})" class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold transition">Mutasi Keluar</button>
-                    </td>
-                  ` : ''}
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `}
+      <div id="siswa-results-box">
+        ${renderSiswaResultsHtml()}
+      </div>
     </div>
   `;
 }
 
 async function downloadStudentTemplate() {
+  if (guardViewerDownload('Download Template Santri Excel')) return;
   await ensureXlsxLoaded();
   if (typeof XLSX === 'undefined') {
     showToast('Library Excel (XLSX) belum termuat. Pastikan server berjalan.');

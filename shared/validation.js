@@ -159,7 +159,7 @@ function parseAndValidatePredikatConfig(raw, effectiveKkm) {
   return { ok: true, value: out };
 }
 
-const DEFAULT_IMPORT_PASSWORDS = new Set(['mtswihebat', 'guru123']);
+const DEFAULT_IMPORT_PASSWORDS = new Set(['mtswihebat', 'guru123', 'admin123']);
 
 function isDefaultImportPassword(pw) {
   return DEFAULT_IMPORT_PASSWORDS.has(String(pw ?? ''));
@@ -176,6 +176,94 @@ function buildBackupFilename(tahun, semester, ext = 'db') {
     .replace(/^-+|-+$/g, '') || 'Ganjil';
   const safeExt = String(ext || 'db').replace(/[^0-9A-Za-z]/g, '').toLowerCase() || 'db';
   return `rdp_backup_${safeTahun}_${safeSemester}.${safeExt}`;
+}
+
+function maskCodePrefix(val, keepPrefix = 4) {
+  if (val === null || val === undefined) return '';
+  const s = String(val).trim();
+  if (!s) return '';
+  if (s === '-') return '-';
+  if (keepPrefix <= 0 || s.length <= 1) {
+    return '•'.repeat(Math.max(6, Math.min(16, s.length)));
+  }
+  const keep = Math.min(keepPrefix, Math.max(1, Math.floor(s.length / 2)));
+  const maskedLen = Math.max(4, s.length - keep);
+  return s.slice(0, keep) + '•'.repeat(maskedLen);
+}
+
+function maskWordsInitial(val) {
+  if (val === null || val === undefined) return '';
+  const s = String(val).trim();
+  if (!s) return '';
+  if (s === '-') return '-';
+  return s
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 3)
+    .map((w) => Array.from(w)[0] + '••••')
+    .join(' ');
+}
+
+function maskLongDigitRuns(val) {
+  return String(val ?? '').replace(/\d{5,}/g, (m) => m.slice(0, 2) + '••••••');
+}
+
+function sanitizeStateForViewer(rawState) {
+  if (!rawState || typeof rawState !== 'object') return rawState;
+  const rawPes = rawState.pesantren && typeof rawState.pesantren === 'object' ? rawState.pesantren : {};
+  const rawWa = String(rawPes.adminWhatsapp || '').trim();
+  const pesantren = {
+    ...rawPes,
+    adminWhatsapp: '',
+    adminWhatsappMasked: Boolean(rawWa)
+  };
+  const teachers = Array.isArray(rawState.teachers)
+    ? rawState.teachers.map((t) => ({
+        ...t,
+        nuptk: (t.nuptk && t.nuptk !== '-') ? maskCodePrefix(t.nuptk, 4) : (t.nuptk || '-'),
+        nip: (t.nip && t.nip !== '-') ? maskCodePrefix(t.nip, 4) : '-',
+        ttl: (t.ttl && t.ttl !== '-') ? 'Disamarkan, ••-••-••••' : '-'
+      }))
+    : [];
+  const students = Array.isArray(rawState.students)
+    ? rawState.students.map((st) => ({
+        ...st,
+        nis: maskCodePrefix(st.nis, 2),
+        nisn: maskCodePrefix(st.nisn, 4),
+        nik: maskCodePrefix(st.nik, 0),
+        tempatLahir: maskWordsInitial(st.tempatLahir),
+        tglLahir: (st.tglLahir && String(st.tglLahir).trim() && String(st.tglLahir).trim() !== '-') ? '••-••-••••' : (st.tglLahir || ''),
+        alamat: (st.alamat && String(st.alamat).trim() && String(st.alamat).trim() !== '-') ? 'Alamat disamarkan (Mode Demo)' : (st.alamat || ''),
+        telp: maskCodePrefix(st.telp, 4),
+        ayah: maskWordsInitial(st.ayah),
+        ibu: maskWordsInitial(st.ibu),
+        wali: maskWordsInitial(st.wali)
+      }))
+    : [];
+  const mutatedStudents = Array.isArray(rawState.mutatedStudents)
+    ? rawState.mutatedStudents.map((st) => ({
+        ...st,
+        nis: maskCodePrefix(st.nis, 2),
+        nisn: maskCodePrefix(st.nisn, 4),
+        mutasiCatatan: st.mutasiCatatan ? 'Catatan disamarkan (Mode Demo)' : '',
+        mutasiTanggal: st.mutasiTanggal ? '••••-••-••' : ''
+      }))
+    : [];
+  const activities = Array.isArray(rawState.activities)
+    ? rawState.activities.map((a) => ({
+        ...a,
+        user: a.level === 'Admin' ? 'Admin / Operator' : maskLongDigitRuns(a.user),
+        activity: maskLongDigitRuns(a.activity)
+      }))
+    : [];
+  return {
+    ...rawState,
+    pesantren,
+    teachers,
+    students,
+    mutatedStudents,
+    activities
+  };
 }
 
 module.exports = {
@@ -202,5 +290,8 @@ module.exports = {
   parseAndValidatePredikatConfig,
   DEFAULT_IMPORT_PASSWORDS,
   isDefaultImportPassword,
-  buildBackupFilename
+  buildBackupFilename,
+  maskCodePrefix,
+  maskWordsInitial,
+  sanitizeStateForViewer
 };

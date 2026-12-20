@@ -175,10 +175,6 @@ function renderGuruDashboard() {
 }
 
 
-function toggleAssignCheckboxes(name, checked) {
-  document.querySelectorAll(`input[name="${name}"]`).forEach(cb => { cb.checked = checked; });
-}
-
 function getKelasTingkat(kode) {
   const cls = state.classes.find(c => c.kode === kode);
   if (cls && cls.tingkat) return String(cls.tingkat);
@@ -510,15 +506,6 @@ function renderMengajarProktor() {
   `;
 }
 
-async function deleteAssignment(id) {
-  if (guardViewerWrite()) return;
-  const res = await apiCall('DELETE', `/api/assignments/${id}`);
-  if (!res || !res.ok) return;
-  state.assignments = state.assignments.filter(x => x.id !== id);
-  renderPage();
-  showToast('Jadwal mengajar dihapus');
-}
-
 async function deleteAssignmentGroup(ids) {
   if (guardViewerWrite()) return;
   if (!Array.isArray(ids) || ids.length === 0) return;
@@ -625,6 +612,37 @@ function loadLocalScoreDraft(kelasKode, subId) {
   }
 }
 
+let _pendingDraftTarget = null;
+let _draftSaveTimer = null;
+
+function flushPendingLocalScoreDraft() {
+  if (_draftSaveTimer) {
+    clearTimeout(_draftSaveTimer);
+    _draftSaveTimer = null;
+  }
+  if (_pendingDraftTarget) {
+    const { kelasKode, subId } = _pendingDraftTarget;
+    _pendingDraftTarget = null;
+    saveLocalScoreDraft(kelasKode, subId);
+  }
+}
+
+function scheduleLocalScoreDraftSave(kelasKode, subId) {
+  _pendingDraftTarget = { kelasKode, subId };
+  const badge = document.getElementById('penilaian-save-status');
+  if (badge) {
+    badge.className = 'inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-xs font-semibold';
+    badge.textContent = 'Menyimpan draf lokal...';
+  }
+  if (_draftSaveTimer) clearTimeout(_draftSaveTimer);
+  _draftSaveTimer = setTimeout(() => {
+    _draftSaveTimer = null;
+    const t = _pendingDraftTarget;
+    _pendingDraftTarget = null;
+    if (t) saveLocalScoreDraft(t.kelasKode, t.subId);
+  }, 250);
+}
+
 function saveLocalScoreDraft(kelasKode, subId) {
   let savedOk = true;
   try {
@@ -650,6 +668,7 @@ function saveLocalScoreDraft(kelasKode, subId) {
 
 async function savePenilaianToServer(assignId, subId, kelasKode, silent = false) {
   if (guardViewerWrite()) return false;
+  flushPendingLocalScoreDraft();
   const targets = state.students.filter(st => st.kelas === kelasKode);
   if (targets.length === 0) {
     if (!silent) showToast('Tidak ada santri untuk disimpan');
@@ -847,7 +866,7 @@ function renderPenilaian() {
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" data-kelas="${escapeHtml(kObj.kode)}" onclick="downloadNilaiTemplate(${sub.id}, this.dataset.kelas)" class="px-3 py-2 rounded-lg border border-[#e7dcc3] bg-[#fbf8f1] hover:bg-[#efe6d0] text-[#0f4c3a] text-xs font-semibold transition flex items-center gap-1.5">
+          <button type="button" ${isViewer ? 'disabled' : ''} data-kelas="${escapeHtml(kObj.kode)}" onclick="downloadNilaiTemplate(${sub.id}, this.dataset.kelas)" class="px-3 py-2 rounded-lg border border-[#e7dcc3] bg-[#fbf8f1] hover:bg-[#efe6d0] text-[#0f4c3a] text-xs font-semibold transition flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed">
             <span>⬇</span> Download Template
           </button>
           ${isViewer ? '' : `
@@ -870,7 +889,7 @@ function renderPenilaian() {
     </div>
     ${isViewer ? `
       <div class="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900">
-        <b>Mode Viewer (Hanya Lihat)</b> — Anda dapat melihat daftar nilai dan mengunduh template, namun input &amp; penyimpanan nilai dinonaktifkan.
+        <b>Mode Demo Publik (Hanya Lihat)</b> — Anda dapat melihat daftar nilai, namun input, penyimpanan nilai, dan unduh template Excel dinonaktifkan.
       </div>
     ` : (isLocked ? `
       <div class="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900">
@@ -1137,6 +1156,7 @@ async function applyDefaultNilai(subId, jam, kelasKode, source = 'desktop') {
     syncPenilaianCellUi(st.id, val, jamNum, null, subId);
   });
   updatePenilaianFilledCount(kelasKode, subId);
+  if (typeof invalidateScoreCalcCache === 'function') invalidateScoreCalcCache();
   saveLocalScoreDraft(kelasKode, subId);
   showToast(isLow
     ? `Default ${val} (< 60, cek typo) diterapkan ke ${affected.length} santri — klik Save Nilai atau Kirim Nilai`
@@ -1151,9 +1171,10 @@ function stScore(studentId, subId, val, jam, kelasKode, sourceId = null) {
 
   if (val === '' || val === null || val === undefined || String(val).trim() === '') {
     delete s.scores[subId];
+    if (typeof invalidateScoreCalcCache === 'function') invalidateScoreCalcCache();
     syncPenilaianCellUi(studentId, '', Number(jam) || 0, sourceId, subId);
     updatePenilaianFilledCount(kelasKode || s.kelas, subId);
-    saveLocalScoreDraft(kelasKode || s.kelas, subId);
+    scheduleLocalScoreDraftSave(kelasKode || s.kelas, subId);
     return;
   }
 
@@ -1162,9 +1183,10 @@ function stScore(studentId, subId, val, jam, kelasKode, sourceId = null) {
   const num = Math.min(100, Math.max(0, Math.round(parsedRaw)));
   const jamNum = Number(jam) || 0;
   s.scores[subId] = num;
+  if (typeof invalidateScoreCalcCache === 'function') invalidateScoreCalcCache();
   syncPenilaianCellUi(studentId, num, jamNum, sourceId, subId);
   updatePenilaianFilledCount(kelasKode || s.kelas, subId);
-  saveLocalScoreDraft(kelasKode || s.kelas, subId);
+  scheduleLocalScoreDraftSave(kelasKode || s.kelas, subId);
 }
 
 function clearNilaiUploadReport() {
@@ -1173,6 +1195,7 @@ function clearNilaiUploadReport() {
 }
 
 async function downloadNilaiTemplate(subId, kelasKode) {
+  if (guardViewerDownload('Download Template Nilai Excel')) return;
   await ensureXlsxLoaded();
   if (typeof XLSX === 'undefined') {
     showToast('Pustaka Excel (XLSX) belum siap');

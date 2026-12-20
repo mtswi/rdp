@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
-const { db, DB_PATH, getFullState, carryOverEnrollmentsToGenap, buildDefaultPredikatConfig, parseAndValidatePredikatConfig, hashPassword, hashPasswordAsync, verifyPassword, verifyPasswordAsync, runInTransaction } = require('./db');
+const { db, DB_PATH, getFullState, carryOverEnrollmentsToGenap, buildDefaultPredikatConfig, parseAndValidatePredikatConfig, hashPassword, hashPasswordAsync, verifyPassword, verifyPasswordAsync, isLegacyPasswordHash, runInTransaction } = require('./db');
 const {
   SESSION_TTL_MS,
   SESSION_TTL_SEC,
@@ -23,14 +23,15 @@ const {
   parseScoreValue,
   parseAttendanceCount,
   isDefaultImportPassword,
-  buildBackupFilename
+  buildBackupFilename,
+  sanitizeStateForViewer
 } = require('./shared/validation');
 
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT) || 3000;
 const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
 const HTML_PATH = path.join(__dirname, 'public', 'rdp_pesantren.html');
-const DUMMY_PASSWORD_HASH = '0123456789abcdef0123456789abcdef:d3dc5eeb9e895ff7ca3282b2dc77eb56637757bf098ca429f2ef6f2e05d8247cfb3032628b557a0a39a692774c1ff83203a498ebdaa802ea33828ca43b58a4f7';
+const DUMMY_PASSWORD_HASH = 'pbkdf2$sha256$50000$0123456789abcdef0123456789abcdef$dd343daf18e5f445211a350d8d6e3d59115175870a620ea18e833f6ceaff43d7';
 
 // Cache aset statis di memori dengan validasi mtime agar edit lokal langsung terbaca
 const vendorCache = new Map();
@@ -52,6 +53,9 @@ function logActivity(userLike, activityText) {
     if (!cleanActivity) return;
     db.prepare('INSERT INTO activities (user, level, activity, time) VALUES (?, ?, ?, ?)')
       .run(actor, level, cleanActivity, formatWibTimestamp());
+    if (Math.random() < 0.05) {
+      db.prepare('DELETE FROM activities WHERE id <= (SELECT id FROM activities ORDER BY id DESC LIMIT 1 OFFSET 500)').run();
+    }
   } catch (_) { /* fail-safe: jangan gagalkan request utama */ }
 }
 
@@ -210,104 +214,162 @@ function getActivePeriod() {
   };
 }
 
+function getLocalProfileRow(omitMedia) {
+  const sql = omitMedia
+    ? `SELECT id, nama, namaArab, nspp, npsn, alamat, kotaArab, tanggalArab,
+              kepala, kepalaArab, tahun, semester, semesterArab, kurikulum,
+              kkmDefault, tanggalIso, watermarkType, watermarkText,
+              watermarkOpacity, watermarkColor, watermarkSize, watermarkFontSize,
+              nomorSkKejuaraan, predikatConfig, adminWhatsapp,
+              raporReleased, raporReleaseNote,
+              (length(COALESCE(logoDataUrl, '')) || ':' || substr(COALESCE(logoDataUrl, ''), 1, 24) || ':' ||
+               length(COALESCE(watermarkDataUrl, '')) || ':' || substr(COALESCE(watermarkDataUrl, ''), 1, 24)) AS mediaStamp
+       FROM pesantren_profile WHERE id = 1`
+    : 'SELECT * FROM pesantren_profile WHERE id = 1';
+  const p = db.prepare(sql).get() || {};
+  const logoStr = !omitMedia ? (p.logoDataUrl || '') : '';
+  const wmStr = !omitMedia ? (p.watermarkDataUrl || '') : '';
+  const mediaStamp = omitMedia
+    ? (p.mediaStamp || '0::0:')
+    : `${logoStr.length}:${logoStr.slice(0, 24)}:${wmStr.length}:${wmStr.slice(0, 24)}`;
+  const activeTahun = p.tahun || '2026/2027';
+  const activeSemester = p.semester || 'Ganjil';
+  const activeKkm = (p.kkmDefault !== undefined && p.kkmDefault !== null) ? Number(p.kkmDefault) : 75;
+  const parsedPred = parseAndValidatePredikatConfig(p.predikatConfig, activeKkm);
+  const effectivePredikatConfig = (parsedPred.ok && parsedPred.value)
+    ? parsedPred.value
+    : buildDefaultPredikatConfig(activeKkm);
+  return {
+    activeTahun,
+    activeSemester,
+    activeKkm,
+    pesantren: {
+      nama: p.nama || '',
+      namaArab: p.namaArab || '',
+      nspp: p.nspp || '',
+      npsn: p.npsn || '',
+      alamat: p.alamat || '',
+      kotaArab: p.kotaArab || '',
+      tanggalArab: p.tanggalArab || '',
+      kepala: p.kepala || '',
+      kepalaArab: p.kepalaArab || '',
+      tahun: activeTahun,
+      semester: activeSemester,
+      semesterArab: p.semesterArab || (activeSemester === 'Genap' ? 'الثاني' : 'الأول'),
+      kurikulum: p.kurikulum || '',
+      ...(omitMedia ? {} : { logoDataUrl: p.logoDataUrl || null }),
+      tanggalIso: p.tanggalIso || '2025-12-20',
+      watermarkType: p.watermarkType || 'logo',
+      watermarkText: p.watermarkText || '',
+      ...(omitMedia ? {} : { watermarkDataUrl: p.watermarkDataUrl || null }),
+      watermarkOpacity: p.watermarkOpacity ?? 0.08,
+      watermarkColor: p.watermarkColor || 'color',
+      watermarkSize: Number(p.watermarkSize || 300),
+      watermarkFontSize: Number(p.watermarkFontSize || 24),
+      nomorSkKejuaraan: p.nomorSkKejuaraan || '001/SK-KEJ/PP-WI/XII/2025',
+      predikatConfig: effectivePredikatConfig,
+      adminWhatsapp: p.adminWhatsapp || '',
+      raporReleased: Boolean(Number(p.raporReleased)),
+      raporReleaseNote: p.raporReleaseNote || '',
+      mediaStamp,
+      mediaOmitted: omitMedia
+    },
+    bobot: { harian: 60, pas: 40, kkm: activeKkm }
+  };
+}
+
 function buildScopedStateForUser(user, opts = {}) {
   const omitMedia = Boolean(opts && opts.omitMedia);
-  const full = getFullState({ omitMedia });
+  if (user.role === 'admin') {
+    return getFullState({ omitMedia });
+  }
+  if (user.role === 'viewer') {
+    return sanitizeStateForViewer(getFullState({ omitMedia }));
+  }
+  const { activeTahun, activeSemester, pesantren, bobot } = getLocalProfileRow(omitMedia);
+
   if (user.role === 'siswa') {
     const hasStudentId = user.studentId !== null && user.studentId !== undefined && user.studentId !== '' && Number.isFinite(Number(user.studentId));
     const sidNum = hasStudentId ? Number(user.studentId) : null;
-    let myStudent = sidNum ? full.students.find(s => s.id === sidNum) : null;
-    let targetTahun = full.pesantren.tahun;
-    let targetSemester = full.pesantren.semester;
-    let classPool = [];
-    let targetSubjects = full.subjects;
-    let targetAssignments = full.assignments;
-    let myClass = null;
-    let archiveNotice = null;
-
-    if (myStudent) {
-      classPool = full.students.filter(s => s.kelas === myStudent.kelas);
-      myClass = full.classes.find(c => c.kode === myStudent.kelas) || null;
-    } else if (sidNum) {
-      const curEnr = db.prepare(`
-        SELECT kelas, COALESCE(status, 'aktif') AS status, COALESCE(mutasiCatatan, '') AS mutasiCatatan, COALESCE(mutasiTanggal, '') AS mutasiTanggal
-        FROM student_enrollments WHERE studentId = ? AND tahun = ? AND semester = ?
-      `).get(sidNum, full.pesantren.tahun, full.pesantren.semester);
-      const archEnr = db.prepare(`
-        SELECT tahun, semester, kelas
-        FROM student_enrollments
-        WHERE studentId = ? AND COALESCE(status, 'aktif') = 'aktif'
-        ORDER BY tahun DESC, CASE WHEN semester = 'Genap' THEN 2 ELSE 1 END DESC
-        LIMIT 1
-      `).get(sidNum);
-      if (archEnr) {
-        targetTahun = archEnr.tahun;
-        targetSemester = archEnr.semester;
-        const archRawStudents = db.prepare(`
-          SELECT s.*, e.kelas AS enrKelas
+    const curRow = sidNum
+      ? db.prepare(`
+          SELECT s.*, e.kelas AS enrKelas,
+                 COALESCE(e.status, 'aktif') AS enrStatus,
+                 COALESCE(e.mutasiCatatan, '') AS mutasiCatatan,
+                 COALESCE(e.mutasiTanggal, '') AS mutasiTanggal
           FROM student_enrollments e
           JOIN students s ON s.id = e.studentId
-          WHERE e.tahun = ? AND e.semester = ? AND e.kelas = ? AND COALESCE(e.status, 'aktif') = 'aktif'
-          ORDER BY s.id ASC
-        `).all(targetTahun, targetSemester, archEnr.kelas);
-        const archScores = db.prepare(`
-          SELECT sc.studentId, sc.subjectId, sc.score
-          FROM scores sc
-          JOIN student_enrollments e ON e.studentId = sc.studentId AND e.tahun = sc.tahun AND e.semester = sc.semester
-          WHERE sc.tahun = ? AND sc.semester = ? AND e.kelas = ? AND COALESCE(e.status, 'aktif') = 'aktif'
-        `).all(targetTahun, targetSemester, archEnr.kelas);
-        const archAtt = db.prepare('SELECT sakit, izin, alpa FROM student_attendance WHERE studentId = ? AND tahun = ? AND semester = ?')
-          .get(sidNum, targetTahun, targetSemester);
-        const archScoreMap = new Map();
-        for (const row of archScores) {
-          if (!archScoreMap.has(row.studentId)) archScoreMap.set(row.studentId, {});
-          archScoreMap.get(row.studentId)[row.subjectId] = row.score;
-        }
-        classPool = archRawStudents.map(st => {
-          const { enrKelas, ...rest } = st;
-          return {
-            ...rest,
-            kelas: enrKelas,
-            sakit: st.id === sidNum && archAtt ? (archAtt.sakit ?? 0) : 0,
-            izin: st.id === sidNum && archAtt ? (archAtt.izin ?? 0) : 0,
-            alpa: st.id === sidNum && archAtt ? (archAtt.alpa ?? 0) : 0,
-            scores: archScoreMap.get(st.id) || {}
-          };
-        });
-        myStudent = classPool.find(s => s.id === sidNum) || null;
-        myClass = db.prepare('SELECT * FROM classes WHERE tahun = ? AND kode = ? LIMIT 1').get(targetTahun, archEnr.kelas) || null;
-        targetAssignments = db.prepare('SELECT * FROM assignments WHERE tahun = ? AND kode = ?').all(targetTahun, archEnr.kelas);
-        archiveNotice = {
-          status: (curEnr && curEnr.status) || 'mutasi_keluar',
-          tahun: full.pesantren.tahun,
-          semester: full.pesantren.semester,
-          archivedTahun: targetTahun,
-          archivedSemester: targetSemester,
-          archivedKelas: archEnr.kelas,
-          mutasiTanggal: (curEnr && curEnr.mutasiTanggal) || '',
-          mutasiCatatan: (curEnr && curEnr.mutasiCatatan) || ''
-        };
-      }
+          WHERE e.studentId = ? AND e.tahun = ? AND e.semester = ?
+          LIMIT 1
+        `).get(sidNum, activeTahun, activeSemester)
+      : null;
+    const archRow = sidNum
+      ? db.prepare(`
+          SELECT tahun, semester, kelas
+          FROM student_enrollments
+          WHERE studentId = ? AND status = 'aktif'
+          ORDER BY tahun DESC, CASE WHEN semester = 'Genap' THEN 2 ELSE 1 END DESC
+          LIMIT 1
+        `).get(sidNum)
+      : null;
+
+    let myStudent = null;
+    let targetTahun = activeTahun;
+    let targetSemester = activeSemester;
+    let targetKelas = null;
+    let archiveNotice = null;
+
+    if (curRow && curRow.enrStatus === 'aktif') {
+      targetKelas = curRow.enrKelas;
+      const { enrKelas, enrStatus, mutasiCatatan, mutasiTanggal, ...rest } = curRow;
+      myStudent = { ...rest, kelas: enrKelas, status: 'aktif' };
+    } else if (archRow) {
+      targetTahun = archRow.tahun;
+      targetSemester = archRow.semester;
+      targetKelas = archRow.kelas;
+      archiveNotice = {
+        status: (curRow && curRow.enrStatus) || 'mutasi_keluar',
+        tahun: activeTahun,
+        semester: activeSemester,
+        archivedTahun: targetTahun,
+        archivedSemester: targetSemester,
+        archivedKelas: targetKelas,
+        mutasiTanggal: (curRow && curRow.mutasiTanggal) || '',
+        mutasiCatatan: (curRow && curRow.mutasiCatatan) || ''
+      };
     }
 
-    if (!full.pesantren.raporReleased) {
-      const lockedStudents = myStudent
+    if (!pesantren.raporReleased) {
+      const myClass = targetKelas
+        ? (db.prepare('SELECT * FROM classes WHERE tahun = ? AND kode = ? LIMIT 1').get(targetTahun, targetKelas) || null)
+        : null;
+      let lockedStudent = myStudent;
+      if (!lockedStudent && targetKelas && sidNum) {
+        const sRow = db.prepare('SELECT * FROM students WHERE id = ? LIMIT 1').get(sidNum);
+        if (sRow) lockedStudent = { ...sRow, kelas: targetKelas };
+      }
+      const myWaliRow = (myClass && myClass.waliId)
+        ? db.prepare('SELECT id, nama, namaArab, active FROM teachers WHERE id = ? LIMIT 1').get(myClass.waliId)
+        : null;
+      const myWali = myWaliRow
+        ? { id: myWaliRow.id, nama: myWaliRow.nama, namaArab: myWaliRow.namaArab, waliKelas: myClass.kode, active: myWaliRow.active === undefined || myWaliRow.active === null ? true : Boolean(myWaliRow.active) }
+        : null;
+      const lockedStudents = lockedStudent
         ? [{
-            id: myStudent.id,
-            nama: myStudent.nama || '',
-            namaArab: myStudent.namaArab || '',
-            nis: myStudent.nis || '',
-            nisn: myStudent.nisn || '',
-            nik: myStudent.nik || '',
-            kelas: myStudent.kelas || '',
-            jk: myStudent.jk || '',
-            alamat: myStudent.alamat || '',
-            telp: myStudent.telp || '',
-            ayah: myStudent.ayah || '',
-            ibu: myStudent.ibu || '',
-            wali: myStudent.wali || '',
-            tempatLahir: myStudent.tempatLahir || '',
-            tglLahir: myStudent.tglLahir || '',
+            id: lockedStudent.id,
+            nama: lockedStudent.nama || '',
+            nis: lockedStudent.nis || '',
+            nisn: lockedStudent.nisn || '',
+            nik: lockedStudent.nik || '',
+            kelas: lockedStudent.kelas || targetKelas || '',
+            jk: lockedStudent.jk || '',
+            alamat: lockedStudent.alamat || '',
+            telp: lockedStudent.telp || '',
+            ayah: lockedStudent.ayah || '',
+            ibu: lockedStudent.ibu || '',
+            wali: lockedStudent.wali || '',
+            tempatLahir: lockedStudent.tempatLahir || '',
+            tglLahir: lockedStudent.tglLahir || '',
             scores: {},
             sakit: 0,
             izin: 0,
@@ -316,19 +378,75 @@ function buildScopedStateForUser(user, opts = {}) {
             ...(archiveNotice ? { archiveNotice } : {})
           }]
         : [];
-      const myWali = (myClass && myClass.waliId) ? full.teachers.find(t => t.id === myClass.waliId) : null;
       return {
-        pesantren: full.pesantren,
-        bobot: full.bobot,
+        pesantren,
+        bobot,
         classes: myClass ? [myClass] : [],
         subjects: [],
-        teachers: myWali ? [{ id: myWali.id, nama: myWali.nama, namaArab: myWali.namaArab, waliKelas: myWali.waliKelas, active: myWali.active }] : [],
+        teachers: myWali ? [myWali] : [],
         assignments: [],
         students: lockedStudents,
         mutatedStudents: [],
         activities: []
       };
     }
+
+    if (!targetKelas || !sidNum) {
+      return {
+        pesantren,
+        bobot,
+        classes: [],
+        subjects: [],
+        teachers: [],
+        assignments: [],
+        students: [],
+        mutatedStudents: [],
+        activities: []
+      };
+    }
+
+    const rawClassStudents = db.prepare(`
+      SELECT s.*, e.kelas AS enrKelas
+      FROM student_enrollments e
+      JOIN students s ON s.id = e.studentId
+      WHERE e.tahun = ? AND e.semester = ? AND e.kelas = ? AND e.status = 'aktif'
+      ORDER BY s.id ASC
+    `).all(targetTahun, targetSemester, targetKelas);
+    const classScores = db.prepare(`
+      SELECT sc.studentId, sc.subjectId, sc.score
+      FROM student_enrollments e
+      CROSS JOIN scores sc ON sc.studentId = e.studentId AND sc.tahun = e.tahun AND sc.semester = e.semester
+      WHERE e.tahun = ? AND e.semester = ? AND e.kelas = ? AND e.status = 'aktif'
+    `).all(targetTahun, targetSemester, targetKelas);
+    const myAtt = db.prepare('SELECT sakit, izin, alpa FROM student_attendance WHERE studentId = ? AND tahun = ? AND semester = ?')
+      .get(sidNum, targetTahun, targetSemester);
+    const myClass = db.prepare('SELECT * FROM classes WHERE tahun = ? AND kode = ? LIMIT 1').get(targetTahun, targetKelas) || null;
+    const targetAssignments = db.prepare('SELECT * FROM assignments WHERE tahun = ? AND kode = ?').all(targetTahun, targetKelas);
+    const targetSubjects = db.prepare('SELECT * FROM subjects ORDER BY COALESCE(sortOrder, id) ASC, id ASC').all().map(s => ({
+      ...s,
+      sortOrder: (s.sortOrder !== undefined && s.sortOrder !== null) ? Number(s.sortOrder) : Number(s.id),
+      active: s.active === undefined || s.active === null ? true : Boolean(s.active),
+      kkmOverride: (s.kkmOverride !== undefined && s.kkmOverride !== null && s.kkmOverride !== '') ? Number(s.kkmOverride) : null
+    }));
+
+    const scoreMap = new Map();
+    for (const row of classScores) {
+      if (!scoreMap.has(row.studentId)) scoreMap.set(row.studentId, {});
+      scoreMap.get(row.studentId)[row.subjectId] = row.score;
+    }
+    const classPool = rawClassStudents.map(st => {
+      const { enrKelas, ...rest } = st;
+      return {
+        ...rest,
+        kelas: enrKelas,
+        status: 'aktif',
+        sakit: st.id === sidNum && myAtt ? (myAtt.sakit ?? 0) : 0,
+        izin: st.id === sidNum && myAtt ? (myAtt.izin ?? 0) : 0,
+        alpa: st.id === sidNum && myAtt ? (myAtt.alpa ?? 0) : 0,
+        scores: scoreMap.get(st.id) || {}
+      };
+    });
+    myStudent = classPool.find(s => s.id === sidNum) || null;
 
     const usedSubIds = new Set();
     for (const st of classPool) {
@@ -392,31 +510,98 @@ function buildScopedStateForUser(user, opts = {}) {
         ...(archiveNotice ? { archiveNotice } : {})
       }];
     }
-    const myWali = (myClass && myClass.waliId) ? full.teachers.find(t => t.id === myClass.waliId) : null;
+    const myWaliRow = (myClass && myClass.waliId)
+      ? db.prepare('SELECT id, nama, namaArab, active FROM teachers WHERE id = ? LIMIT 1').get(myClass.waliId)
+      : null;
+    const myWali = myWaliRow
+      ? { id: myWaliRow.id, nama: myWaliRow.nama, namaArab: myWaliRow.namaArab, waliKelas: myClass.kode, active: myWaliRow.active === undefined || myWaliRow.active === null ? true : Boolean(myWaliRow.active) }
+      : null;
     return {
-      pesantren: full.pesantren,
-      bobot: full.bobot,
+      pesantren,
+      bobot,
       classes: myClass ? [myClass] : [],
       subjects: effectiveSubjects,
-      teachers: myWali ? [{ id: myWali.id, nama: myWali.nama, namaArab: myWali.namaArab, waliKelas: myWali.waliKelas, active: myWali.active }] : [],
+      teachers: myWali ? [myWali] : [],
       assignments: [],
       students: scopedStudents,
       mutatedStudents: [],
       activities: []
     };
   }
-  if (user.role === 'guru') {
-    const hasTid = Boolean(user.teacherId);
-    const myTeacher = hasTid ? full.teachers.find(t => t.id === user.teacherId) : null;
-    const waliClassObj = hasTid ? full.classes.find(c => c.waliId && c.waliId === user.teacherId) : null;
-    const waliKelas = (waliClassObj && waliClassObj.kode) || (myTeacher && myTeacher.waliKelas) || null;
-    const myAssignments = hasTid
-      ? full.assignments.filter(a => a.teacherId === user.teacherId || (waliKelas && a.kode === waliKelas))
-      : [];
-    const allowedClasses = new Set(myAssignments.map(a => a.kode));
-    if (waliKelas) allowedClasses.add(waliKelas);
 
-    const subjectIdByMapel = new Map(full.subjects.map(s => [s.namaArab, s.id]));
+  // role === 'guru' — scoped queries, zero activities
+  const allClasses = db.prepare('SELECT * FROM classes WHERE tahun = ? ORDER BY id ASC').all(activeTahun);
+  const subjects = db.prepare('SELECT * FROM subjects ORDER BY COALESCE(sortOrder, id) ASC, id ASC').all().map(s => ({
+    ...s,
+    sortOrder: (s.sortOrder !== undefined && s.sortOrder !== null) ? Number(s.sortOrder) : Number(s.id),
+    active: s.active === undefined || s.active === null ? true : Boolean(s.active),
+    kkmOverride: (s.kkmOverride !== undefined && s.kkmOverride !== null && s.kkmOverride !== '') ? Number(s.kkmOverride) : null
+  }));
+  const waliByTeacherId = new Map(allClasses.filter(c => c.waliId).map(c => [c.waliId, c.kode]));
+  const hasTid = Boolean(user.teacherId);
+  const scopedTeachers = db.prepare('SELECT id, nama, namaArab, initials, role, nuptk, waliKelas, active FROM teachers').all().map(t => ({
+    id: t.id,
+    nama: t.nama,
+    namaArab: t.namaArab,
+    initials: t.initials,
+    role: t.role,
+    nuptk: (hasTid && t.id === user.teacherId) ? t.nuptk : '',
+    waliKelas: waliByTeacherId.get(t.id) || null,
+    active: t.active === undefined || t.active === null ? true : Boolean(t.active)
+  }));
+  const myTeacher = hasTid ? scopedTeachers.find(t => t.id === user.teacherId) : null;
+  const waliClassObj = hasTid ? allClasses.find(c => c.waliId && c.waliId === user.teacherId) : null;
+  const waliKelas = (waliClassObj && waliClassObj.kode) || (myTeacher && myTeacher.waliKelas) || null;
+  const periodSentMap = new Map(
+    db.prepare('SELECT assignmentId, sent FROM assignment_periods WHERE tahun = ? AND semester = ?')
+      .all(activeTahun, activeSemester)
+      .map(r => [r.assignmentId, Boolean(r.sent)])
+  );
+  const myAssignments = hasTid
+    ? db.prepare('SELECT * FROM assignments WHERE tahun = ? ORDER BY id ASC').all(activeTahun)
+        .filter(a => a.teacherId === user.teacherId || (waliKelas && a.kode === waliKelas))
+        .map(a => ({ ...a, sent: periodSentMap.get(a.id) ?? false }))
+    : [];
+  const allowedClasses = new Set(myAssignments.map(a => a.kode));
+  if (waliKelas) allowedClasses.add(waliKelas);
+  const allowedClassList = [...allowedClasses];
+
+  let scopedStudents = [];
+  let mutatedStudents = [];
+  if (allowedClassList.length > 0) {
+    const ph = allowedClassList.map(() => '?').join(',');
+    const rawStudents = db.prepare(`
+      SELECT s.*, e.kelas AS enrKelas,
+             COALESCE(e.status, 'aktif') AS enrStatus,
+             COALESCE(e.mutasiCatatan, '') AS mutasiCatatan,
+             COALESCE(e.mutasiTanggal, '') AS mutasiTanggal
+      FROM student_enrollments e
+      JOIN students s ON s.id = e.studentId
+      WHERE e.tahun = ? AND e.semester = ? AND e.kelas IN (${ph})
+      ORDER BY s.id ASC
+    `).all(activeTahun, activeSemester, ...allowedClassList);
+    const rawScores = db.prepare(`
+      SELECT sc.studentId, sc.subjectId, sc.score
+      FROM student_enrollments e
+      CROSS JOIN scores sc ON sc.studentId = e.studentId AND sc.tahun = e.tahun AND sc.semester = e.semester
+      WHERE e.tahun = ? AND e.semester = ? AND e.kelas IN (${ph}) AND e.status = 'aktif'
+    `).all(activeTahun, activeSemester, ...allowedClassList);
+    const scoreMap = new Map();
+    for (const row of rawScores) {
+      if (!scoreMap.has(row.studentId)) scoreMap.set(row.studentId, {});
+      scoreMap.get(row.studentId)[row.subjectId] = row.score;
+    }
+    const attMap = new Map();
+    if (waliKelas) {
+      const attRows = db.prepare(`
+        SELECT att.studentId, att.sakit, att.izin, att.alpa
+        FROM student_enrollments e
+        JOIN student_attendance att ON att.studentId = e.studentId AND att.tahun = e.tahun AND att.semester = e.semester
+        WHERE e.tahun = ? AND e.semester = ? AND e.kelas = ? AND e.status = 'aktif'
+      `).all(activeTahun, activeSemester, waliKelas);
+      for (const r of attRows) attMap.set(r.studentId, r);
+    }
+    const subjectIdByMapel = new Map(subjects.map(s => [s.namaArab, s.id]));
     const taughtSubjectsByClass = new Map();
     for (const a of myAssignments) {
       if (hasTid && a.teacherId === user.teacherId) {
@@ -427,51 +612,51 @@ function buildScopedStateForUser(user, opts = {}) {
         }
       }
     }
-
-    const scopedStudents = full.students
-      .filter(st => allowedClasses.has(st.kelas))
-      .map(st => {
-        if (waliKelas && st.kelas === waliKelas) return st;
-        const allowedSubs = taughtSubjectsByClass.get(st.kelas) || new Set();
+    for (const st of rawStudents) {
+      const { enrKelas, enrStatus, mutasiCatatan, mutasiTanggal, ...rest } = st;
+      if (enrStatus === 'mutasi_keluar') {
+        if (waliKelas && enrKelas === waliKelas) {
+          mutatedStudents.push({
+            id: st.id, nama: st.nama, nis: st.nis, nisn: st.nisn, jk: st.jk,
+            kelas: enrKelas, status: 'mutasi_keluar', mutasiCatatan: mutasiCatatan || '', mutasiTanggal: mutasiTanggal || ''
+          });
+        }
+        continue;
+      }
+      const allScores = scoreMap.get(st.id) || {};
+      if (waliKelas && enrKelas === waliKelas) {
+        const att = attMap.get(st.id);
+        scopedStudents.push({
+          ...rest, kelas: enrKelas, status: 'aktif',
+          sakit: att ? (att.sakit ?? 0) : 0,
+          izin: att ? (att.izin ?? 0) : 0,
+          alpa: att ? (att.alpa ?? 0) : 0,
+          scores: allScores
+        });
+      } else {
+        const allowedSubs = taughtSubjectsByClass.get(enrKelas) || new Set();
         const filteredScores = {};
-        for (const [k, v] of Object.entries(st.scores || {})) {
+        for (const [k, v] of Object.entries(allScores)) {
           if (allowedSubs.has(Number(k))) filteredScores[k] = v;
         }
-        return {
-          id: st.id,
-          nama: st.nama,
-          nis: st.nis,
-          nisn: st.nisn,
-          kelas: st.kelas,
-          jk: st.jk,
-          scores: filteredScores
-        };
-      });
-
-    const scopedTeachers = full.teachers.map(t => ({
-      id: t.id,
-      nama: t.nama,
-      namaArab: t.namaArab,
-      initials: t.initials,
-      role: t.role,
-      nuptk: (hasTid && t.id === user.teacherId) ? t.nuptk : '',
-      waliKelas: t.waliKelas,
-      active: t.active
-    }));
-
-    return {
-      pesantren: full.pesantren,
-      bobot: full.bobot,
-      classes: full.classes.filter(c => allowedClasses.has(c.kode)),
-      subjects: full.subjects,
-      teachers: scopedTeachers,
-      assignments: myAssignments,
-      students: scopedStudents,
-      mutatedStudents: waliKelas ? (full.mutatedStudents || []).filter(s => s.kelas === waliKelas) : [],
-      activities: []
-    };
+        scopedStudents.push({
+          id: st.id, nama: st.nama, nis: st.nis, nisn: st.nisn, kelas: enrKelas, jk: st.jk, scores: filteredScores
+        });
+      }
+    }
   }
-  return full;
+
+  return {
+    pesantren,
+    bobot,
+    classes: allClasses.filter(c => allowedClasses.has(c.kode)),
+    subjects,
+    teachers: scopedTeachers,
+    assignments: myAssignments,
+    students: scopedStudents,
+    mutatedStudents,
+    activities: []
+  };
 }
 
 function sendCompressed(req, res, status, headers, bodyBufOrStr) {
@@ -479,12 +664,20 @@ function sendCompressed(req, res, status, headers, bodyBufOrStr) {
   const acceptEncoding = String((req && req.headers && req.headers['accept-encoding']) || '');
   const outHeaders = { ...headers };
   if (buf.length >= 1024 && /\bgzip\b/i.test(acceptEncoding)) {
-    const gz = zlib.gzipSync(buf);
-    outHeaders['Content-Encoding'] = 'gzip';
-    outHeaders['Vary'] = outHeaders['Vary'] ? `${outHeaders['Vary']}, Accept-Encoding` : 'Accept-Encoding';
-    outHeaders['Content-Length'] = gz.length;
-    res.writeHead(status, outHeaders);
-    res.end(gz);
+    zlib.gzip(buf, (err, gz) => {
+      if (res.writableEnded || res.destroyed) return;
+      if (err) {
+        outHeaders['Content-Length'] = buf.length;
+        res.writeHead(status, outHeaders);
+        res.end(buf);
+        return;
+      }
+      outHeaders['Content-Encoding'] = 'gzip';
+      outHeaders['Vary'] = outHeaders['Vary'] ? `${outHeaders['Vary']}, Accept-Encoding` : 'Accept-Encoding';
+      outHeaders['Content-Length'] = gz.length;
+      res.writeHead(status, outHeaders);
+      res.end(gz);
+    });
     return;
   }
   outHeaders['Content-Length'] = buf.length;
@@ -519,8 +712,13 @@ function parseCookies(req) {
 }
 
 function getSessionUser(req) {
+  if (req._rdpUserResolved) return req._rdpCachedUser;
   const token = parseCookies(req).rdp_session;
-  if (!token) return null;
+  if (!token) {
+    req._rdpUserResolved = true;
+    req._rdpCachedUser = null;
+    return null;
+  }
   const row = db.prepare(`
     SELECT u.id, u.username, u.role, u.displayName, u.teacherId, u.studentId,
            s.createdAt AS sessionCreatedAt, t.active AS teacherActive
@@ -529,17 +727,28 @@ function getSessionUser(req) {
     LEFT JOIN teachers t ON t.id = u.teacherId
     WHERE s.token = ?
   `).get(token);
-  if (!row) return null;
+  if (!row) {
+    req._rdpClearDeadCookie = true;
+    req._rdpUserResolved = true;
+    req._rdpCachedUser = null;
+    return null;
+  }
   const createdMs = Date.parse(row.sessionCreatedAt || '');
   if (!createdMs || Date.now() - createdMs > SESSION_TTL_MS) {
     db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    req._rdpClearDeadCookie = true;
+    req._rdpUserResolved = true;
+    req._rdpCachedUser = null;
     return null;
   }
   if (row.role === 'guru' && row.teacherId && (row.teacherActive === null || Number(row.teacherActive) === 0)) {
     db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    req._rdpClearDeadCookie = true;
+    req._rdpUserResolved = true;
+    req._rdpCachedUser = null;
     return null;
   }
-  return {
+  const user = {
     id: row.id,
     username: row.username,
     role: row.role,
@@ -547,6 +756,9 @@ function getSessionUser(req) {
     teacherId: row.teacherId,
     studentId: row.studentId
   };
+  req._rdpUserResolved = true;
+  req._rdpCachedUser = user;
+  return user;
 }
 
 function requireRole(req, res, allowedRoles) {
@@ -565,7 +777,7 @@ function requireRole(req, res, allowedRoles) {
   return user;
 }
 
-function readJsonBody(req, maxBytes = 15 * 1024 * 1024) {
+function readJsonBody(req, maxBytes = 512 * 1024) {
   return new Promise((resolve, reject) => {
     const contentLength = Number(req.headers['content-length'] || 0);
     if (Number.isFinite(contentLength) && contentLength > maxBytes) {
@@ -649,14 +861,16 @@ const server = http.createServer(async (req, res) => {
 
     // Serve SheetJS (xlsx), Tailwind & local icons (cached in memory)
     if (method === 'GET' && pathname === '/vendor/xlsx.full.min.js') {
-      const js = getCachedVendorFile('xlsx', path.join(__dirname, 'node_modules', 'xlsx', 'dist', 'xlsx.full.min.js'));
+      const pubXlsx = path.join(__dirname, 'public', 'vendor', 'xlsx.full.min.js');
+      const xlsxPath = fs.existsSync(pubXlsx) ? pubXlsx : path.join(__dirname, 'node_modules', 'xlsx', 'dist', 'xlsx.full.min.js');
+      const js = getCachedVendorFile('xlsx', xlsxPath);
       if (!js) return sendJson(res, 404, { error: 'Asset not found' });
       sendCompressed(req, res, 200, { ...SECURITY_HEADERS, 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': STATIC_CACHE_CONTROL }, js);
       return;
     }
 
     if (method === 'GET' && pathname === '/vendor/tailwindcss.min.js') {
-      const js = getCachedVendorFile('tailwind', path.join(__dirname, 'vendor', 'tailwindcss.min.js'));
+      const js = getCachedVendorFile('tailwind', path.join(__dirname, 'public', 'vendor', 'tailwindcss.min.js'));
       if (!js) return sendJson(res, 404, { error: 'Asset not found' });
       sendCompressed(req, res, 200, { ...SECURITY_HEADERS, 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': STATIC_CACHE_CONTROL }, js);
       return;
@@ -729,11 +943,18 @@ const server = http.createServer(async (req, res) => {
 
     // Public branding (for login screen, no auth required)
     if (method === 'GET' && pathname === '/api/public/branding') {
-      const p = db.prepare('SELECT nama, namaArab, logoDataUrl, tahun, semester, adminWhatsapp FROM pesantren_profile WHERE id = 1').get() || {};
+      const p = db.prepare(`
+        SELECT nama, namaArab, logoDataUrl, tahun, semester, adminWhatsapp,
+               (watermarkDataUrl IS NOT NULL AND watermarkDataUrl != '') AS hasWatermark,
+               (length(COALESCE(logoDataUrl, '')) || ':' || substr(COALESCE(logoDataUrl, ''), 1, 24) || ':' ||
+                length(COALESCE(watermarkDataUrl, '')) || ':' || substr(COALESCE(watermarkDataUrl, ''), 1, 24)) AS mediaStamp
+        FROM pesantren_profile WHERE id = 1
+      `).get() || {};
+      p.hasWatermark = Boolean(Number(p.hasWatermark));
       return sendJson(res, 200, p, { 'Cache-Control': 'no-store' });
     }
 
-    // Auth: Login (with dual-bucket rate limiting, async scrypt & active teacher check)
+    // Auth: Login (with dual-bucket rate limiting, async PBKDF2/scrypt auto-upgrade & active teacher check)
     if (method === 'POST' && pathname === '/api/login') {
       const ip = getClientIp(req);
       const { username, password } = await readJsonBody(req, 64 * 1024);
@@ -746,12 +967,21 @@ const server = http.createServer(async (req, res) => {
         recordLoginFailure(ip, uname);
         return sendJson(res, 401, { error: 'Username atau password salah' });
       }
-      let userRow = db.prepare('SELECT * FROM users WHERE username = ?').get(uname);
+      let userRow = db.prepare(`
+        SELECT u.*, t.active AS teacherActive
+        FROM users u
+        LEFT JOIN teachers t ON t.id = u.teacherId
+        WHERE u.username = ?
+      `).get(uname);
       if (!userRow && isValidNuptk(uname)) {
-        const teacherByNuptk = db.prepare('SELECT id FROM teachers WHERE nuptk = ?').get(uname);
-        if (teacherByNuptk) {
-          userRow = db.prepare("SELECT * FROM users WHERE role = 'guru' AND teacherId = ? ORDER BY id ASC LIMIT 1").get(teacherByNuptk.id);
-        }
+        userRow = db.prepare(`
+          SELECT u.*, t.active AS teacherActive
+          FROM teachers t
+          JOIN users u ON u.role = 'guru' AND u.teacherId = t.id
+          WHERE t.nuptk = ?
+          ORDER BY u.id ASC
+          LIMIT 1
+        `).get(uname);
       }
       const pwOk = userRow
         ? await verifyPasswordAsync(pw, userRow.passwordHash)
@@ -761,15 +991,16 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 401, { error: 'Username atau password salah' });
       }
       if (userRow.role === 'guru' && userRow.teacherId) {
-        const tRow = db.prepare('SELECT active FROM teachers WHERE id = ?').get(userRow.teacherId);
-        if (!tRow || Number(tRow.active ?? 1) === 0) {
+        if (userRow.teacherActive === null || userRow.teacherActive === undefined || Number(userRow.teacherActive) === 0) {
           return sendJson(res, 403, { error: 'Akun guru ini sedang dinonaktifkan oleh Proktor/Admin' });
         }
       }
       clearLoginFailures(ip, uname);
       const oldToken = parseCookies(req).rdp_session;
       const token = crypto.randomBytes(32).toString('hex');
+      const upgradedHash = isLegacyPasswordHash(userRow.passwordHash) ? await hashPasswordAsync(pw) : null;
       runInTransaction(() => {
+        if (upgradedHash) db.prepare('UPDATE users SET passwordHash = ? WHERE id = ?').run(upgradedHash, userRow.id);
         if (oldToken) db.prepare('DELETE FROM sessions WHERE token = ?').run(oldToken);
         db.prepare('INSERT INTO sessions (token, userId, createdAt) VALUES (?, ?, ?)').run(token, userRow.id, new Date().toISOString());
       });
@@ -802,18 +1033,28 @@ const server = http.createServer(async (req, res) => {
     // Auth: Current session
     if (method === 'GET' && pathname === '/api/me') {
       const user = getSessionUser(req);
-      return sendJson(res, 200, user ? { authenticated: true, user } : { authenticated: false });
+      const extra = (!user && req._rdpClearDeadCookie) ? { 'Set-Cookie': buildSessionCookie(req, '', 0) } : {};
+      return sendJson(res, 200, user ? { authenticated: true, user } : { authenticated: false }, extra);
     }
 
     // Single-RTT app bootstrap (returns branding if unauthenticated, or user + scoped state if authenticated)
     if (method === 'GET' && pathname === '/api/bootstrap') {
       const user = getSessionUser(req);
       if (user && ['admin', 'guru', 'siswa', 'viewer'].includes(user.role)) {
-        const state = buildScopedStateForUser(user, { omitMedia: false });
+        const omitMedia = url.searchParams.get('omitMedia') === '1';
+        const state = buildScopedStateForUser(user, { omitMedia });
         return sendJson(res, 200, { authenticated: true, user, state });
       }
-      const branding = db.prepare('SELECT nama, namaArab, logoDataUrl, tahun, semester, adminWhatsapp FROM pesantren_profile WHERE id = 1').get() || {};
-      return sendJson(res, 200, { authenticated: false, branding });
+      const branding = db.prepare(`
+        SELECT nama, namaArab, logoDataUrl, tahun, semester, adminWhatsapp,
+               (watermarkDataUrl IS NOT NULL AND watermarkDataUrl != '') AS hasWatermark,
+               (length(COALESCE(logoDataUrl, '')) || ':' || substr(COALESCE(logoDataUrl, ''), 1, 24) || ':' ||
+                length(COALESCE(watermarkDataUrl, '')) || ':' || substr(COALESCE(watermarkDataUrl, ''), 1, 24)) AS mediaStamp
+        FROM pesantren_profile WHERE id = 1
+      `).get() || {};
+      branding.hasWatermark = Boolean(Number(branding.hasWatermark));
+      const extra = req._rdpClearDeadCookie ? { 'Set-Cookie': buildSessionCookie(req, '', 0) } : {};
+      return sendJson(res, 200, { authenticated: false, branding }, extra);
     }
 
     // Auth: Change own password (for any logged-in user, including siswa, with throttling)
@@ -850,9 +1091,9 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // Users management (Admin full access, Viewer read-only list without passwordHash)
+    // Users management (Admin only — hidden from public Demo/Viewer to protect real usernames)
     if (method === 'GET' && pathname === '/api/users') {
-      if (!requireRole(req, res, ['admin', 'viewer'])) return;
+      if (!requireRole(req, res, ['admin'])) return;
       const users = db.prepare('SELECT id, username, role, displayName, teacherId, studentId FROM users ORDER BY id ASC').all();
       return sendJson(res, 200, { users });
     }
@@ -994,7 +1235,7 @@ const server = http.createServer(async (req, res) => {
     if (method === 'PUT' && pathname === '/api/pesantren') {
       const actorUser = requireRole(req, res, ['admin']);
       if (!actorUser) return;
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, 4 * 1024 * 1024);
       const allowed = [
         'nama', 'namaArab', 'nspp', 'npsn', 'alamat', 'kotaArab', 'tanggalArab',
         'kepala', 'kepalaArab', 'tahun', 'semester', 'semesterArab', 'kurikulum',
@@ -1142,8 +1383,12 @@ const server = http.createServer(async (req, res) => {
             vals.push(cleanNote);
             continue;
           }
+          const strVal = rawVal === null ? null : String(rawVal);
+          if (key !== 'logoDataUrl' && key !== 'watermarkDataUrl' && strVal !== null && strVal.length > 500) {
+            return sendJson(res, 400, { error: `Kolom ${key} maksimal 500 karakter` });
+          }
           sets.push(`${key} = ?`);
-          vals.push(rawVal === null ? null : String(rawVal));
+          vals.push(strVal);
         }
       }
       let carriedOver = 0;
@@ -1163,9 +1408,12 @@ const server = http.createServer(async (req, res) => {
             : 'Menutup akses rapor santri (Belum Dirilis)'
         );
       }
-      const effectivePeriod = getActivePeriod();
-      if (effectivePeriod.semester === 'Genap') {
-        carriedOver = carryOverEnrollmentsToGenap(effectivePeriod.tahun);
+      const hasPeriodChange = Object.prototype.hasOwnProperty.call(body, 'semester') || Object.prototype.hasOwnProperty.call(body, 'tahun');
+      if (hasPeriodChange) {
+        const effectivePeriod = getActivePeriod();
+        if (effectivePeriod.semester === 'Genap') {
+          carriedOver = carryOverEnrollmentsToGenap(effectivePeriod.tahun);
+        }
       }
       sendJson(res, 200, { ok: true, carriedOver });
       return;
@@ -1263,7 +1511,7 @@ const server = http.createServer(async (req, res) => {
       const classId = Number(classDelMatch[1]);
       const cls = db.prepare('SELECT * FROM classes WHERE id = ?').get(classId);
       if (!cls) return sendJson(res, 404, { error: 'Kelas tidak ditemukan' });
-      const stCount = db.prepare("SELECT COUNT(*) AS cnt FROM student_enrollments WHERE tahun = ? AND kelas = ? AND COALESCE(status, 'aktif') = 'aktif'").get(cls.tahun, cls.kode).cnt;
+      const stCount = db.prepare('SELECT COUNT(*) AS cnt FROM student_enrollments WHERE tahun = ? AND kelas = ?').get(cls.tahun, cls.kode).cnt;
       if (stCount > 0) {
         return sendJson(res, 409, { error: `Kelas ${cls.kode} masih memiliki ${stCount} santri di tahun ${cls.tahun}. Hapus atau pindahkan santri terlebih dahulu.` });
       }
@@ -1280,7 +1528,7 @@ const server = http.createServer(async (req, res) => {
     // Teachers: Add one or bulk (preserve existing waliKelas & password, guard ALL other accounts, UUID id, atomic)
     if (method === 'POST' && pathname === '/api/teachers') {
       if (!requireRole(req, res, ['admin'])) return;
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, 4 * 1024 * 1024);
       const isBulk = Array.isArray(body.teachers);
       const list = (isBulk ? body.teachers : [body]).filter(x => x && typeof x === 'object');
       const findTeacherByNuptk = db.prepare('SELECT id, waliKelas FROM teachers WHERE nuptk = ?');
@@ -1299,12 +1547,12 @@ const server = http.createServer(async (req, res) => {
           pendidikan = excluded.pendidikan,
           waliKelas = COALESCE(excluded.waliKelas, teachers.waliKelas)
       `);
-      const findUserByTeacher = db.prepare("SELECT id, username FROM users WHERE role = 'guru' AND teacherId = ?");
+      const findUserByTeacher = db.prepare("SELECT id, username FROM users WHERE role = 'guru' AND teacherId = ? ORDER BY id ASC LIMIT 1");
       const findUserByUsername = db.prepare('SELECT id, role, teacherId FROM users WHERE username = ?');
       const updateUserWithPw = db.prepare('UPDATE users SET username = ?, passwordHash = ?, displayName = ?, teacherId = ? WHERE id = ?');
       const updateUserKeepPw = db.prepare('UPDATE users SET username = ?, displayName = ?, teacherId = ? WHERE id = ?');
       const insertUser = db.prepare(`
-        INSERT INTO users (username, passwordHash, role, displayName, teacherId, studentId)
+        INSERT OR IGNORE INTO users (username, passwordHash, role, displayName, teacherId, studentId)
         VALUES (?, ?, 'guru', ?, ?, NULL)
       `);
       const delUserSessions = db.prepare('DELETE FROM sessions WHERE userId = ?');
@@ -1539,9 +1787,9 @@ const server = http.createServer(async (req, res) => {
       const teacherId = decodeURIComponent(teacherMatch[1]);
       const exists = db.prepare('SELECT id FROM teachers WHERE id = ?').get(teacherId);
       if (!exists) return sendJson(res, 404, { error: 'Guru tidak ditemukan' });
-      const refAssign = db.prepare('SELECT COUNT(*) AS cnt FROM assignments WHERE teacherId = ?').get(teacherId).cnt;
-      const refWali = db.prepare('SELECT COUNT(*) AS cnt FROM classes WHERE waliId = ?').get(teacherId).cnt;
-      if (refAssign > 0 || refWali > 0) {
+      const refAssign = db.prepare('SELECT 1 AS hit FROM assignments WHERE teacherId = ? LIMIT 1').get(teacherId);
+      const refWali = db.prepare('SELECT 1 AS hit FROM classes WHERE waliId = ? LIMIT 1').get(teacherId);
+      if (refAssign || refWali) {
         return sendJson(res, 409, {
           error: 'Guru masih memiliki riwayat penugasan/wali kelas. Gunakan tombol "Nonaktifkan" agar arsip nilai & rapor tahun lalu tetap aman.'
         });
@@ -1729,9 +1977,9 @@ const server = http.createServer(async (req, res) => {
       const subId = Number(subMatch[1]);
       const oldSub = db.prepare('SELECT namaArab FROM subjects WHERE id = ?').get(subId);
       if (!oldSub) return sendJson(res, 404, { error: 'Mata pelajaran tidak ditemukan' });
-      const refScores = db.prepare('SELECT COUNT(*) AS cnt FROM scores WHERE subjectId = ?').get(subId).cnt;
-      const refAssign = db.prepare('SELECT COUNT(*) AS cnt FROM assignments WHERE mapel = ?').get(oldSub.namaArab).cnt;
-      if (refScores > 0 || refAssign > 0) {
+      const refScores = db.prepare('SELECT 1 AS hit FROM scores WHERE subjectId = ? LIMIT 1').get(subId);
+      const refAssign = db.prepare('SELECT 1 AS hit FROM assignments WHERE mapel = ? LIMIT 1').get(oldSub.namaArab);
+      if (refScores || refAssign) {
         return sendJson(res, 409, {
           error: 'Mata pelajaran masih memiliki riwayat nilai atau penugasan. Gunakan tombol "Nonaktifkan" agar arsip rapor tetap aman.'
         });
@@ -1745,7 +1993,7 @@ const server = http.createServer(async (req, res) => {
     if (method === 'POST' && pathname === '/api/students') {
       const actorUser = requireRole(req, res, ['admin']);
       if (!actorUser) return;
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, 4 * 1024 * 1024);
       const { tahun: activeTahun, semester: activeSemester } = getActivePeriod();
       if (body.tahun && String(body.tahun).trim() !== activeTahun) {
         return sendJson(res, 409, { error: `Tahun pelajaran aktif telah berubah menjadi ${activeTahun}. Silakan muat ulang halaman.` });
@@ -1761,9 +2009,12 @@ const server = http.createServer(async (req, res) => {
         if (!singleNama || !singleKelas) {
           return sendJson(res, 400, { error: 'Nama santri dan kelas wajib diisi' });
         }
-        const clsRow = db.prepare('SELECT id FROM classes WHERE tahun = ? AND kode = ?').get(activeTahun, singleKelas);
-        if (!clsRow) {
-          return sendJson(res, 400, { error: `Kelas "${singleKelas}" tidak ditemukan di tahun pelajaran ${activeTahun}` });
+      }
+      const validClassKodes = new Set(db.prepare('SELECT kode FROM classes WHERE tahun = ?').all(activeTahun).map(c => c.kode));
+      for (const st of list) {
+        const tk = String(st.kelas || '').trim();
+        if (tk && !validClassKodes.has(tk)) {
+          return sendJson(res, 400, { error: `Kelas "${tk}" tidak ditemukan di tahun pelajaran ${activeTahun}` });
         }
       }
       const findByNisn = db.prepare("SELECT id FROM students WHERE nisn = ?");
@@ -1996,28 +2247,22 @@ const server = http.createServer(async (req, res) => {
       }
       const rows = db.prepare('SELECT studentId AS id FROM student_enrollments WHERE tahun = ? AND semester = ? AND kelas = ?')
         .all(activeTahun, activeSemester, kelas);
-      const delScoresPeriod = db.prepare('DELETE FROM scores WHERE studentId = ? AND tahun = ? AND semester = ?');
-      const delScoresAll = db.prepare('DELETE FROM scores WHERE studentId = ?');
-      const delAttPeriod = db.prepare('DELETE FROM student_attendance WHERE studentId = ? AND tahun = ? AND semester = ?');
-      const delAttAll = db.prepare('DELETE FROM student_attendance WHERE studentId = ?');
-      const countRemaining = db.prepare('SELECT COUNT(*) AS cnt FROM student_enrollments WHERE studentId = ?');
-      const findUsers = db.prepare("SELECT id FROM users WHERE role = 'siswa' AND studentId = ?");
-      const delSessions = db.prepare('DELETE FROM sessions WHERE userId = ?');
-      const delUsers = db.prepare("DELETE FROM users WHERE role = 'siswa' AND studentId = ?");
-      const delStudent = db.prepare('DELETE FROM students WHERE id = ?');
       runInTransaction(() => {
+        db.prepare('DELETE FROM scores WHERE tahun = ? AND semester = ? AND studentId IN (SELECT studentId FROM student_enrollments WHERE tahun = ? AND semester = ? AND kelas = ?)')
+          .run(activeTahun, activeSemester, activeTahun, activeSemester, kelas);
+        db.prepare('DELETE FROM student_attendance WHERE tahun = ? AND semester = ? AND studentId IN (SELECT studentId FROM student_enrollments WHERE tahun = ? AND semester = ? AND kelas = ?)')
+          .run(activeTahun, activeSemester, activeTahun, activeSemester, kelas);
         db.prepare('DELETE FROM student_enrollments WHERE tahun = ? AND semester = ? AND kelas = ?')
           .run(activeTahun, activeSemester, kelas);
-        for (const r of rows) {
-          delScoresPeriod.run(r.id, activeTahun, activeSemester);
-          delAttPeriod.run(r.id, activeTahun, activeSemester);
-          if (countRemaining.get(r.id).cnt === 0) {
-            delScoresAll.run(r.id);
-            delAttAll.run(r.id);
-            for (const u of findUsers.all(r.id)) delSessions.run(u.id);
-            delUsers.run(r.id);
-            delStudent.run(r.id);
-          }
+        const ids = rows.map(r => Number(r.id)).filter(n => Number.isInteger(n) && n > 0);
+        for (let i = 0; i < ids.length; i += 200) {
+          const chunk = ids.slice(i, i + 200);
+          const ph = chunk.map(() => '?').join(',');
+          db.prepare(`DELETE FROM scores WHERE studentId IN (${ph}) AND NOT EXISTS (SELECT 1 FROM student_enrollments e WHERE e.studentId = scores.studentId)`).run(...chunk);
+          db.prepare(`DELETE FROM student_attendance WHERE studentId IN (${ph}) AND NOT EXISTS (SELECT 1 FROM student_enrollments e WHERE e.studentId = student_attendance.studentId)`).run(...chunk);
+          db.prepare(`DELETE FROM sessions WHERE userId IN (SELECT id FROM users WHERE role = 'siswa' AND studentId IN (${ph}) AND NOT EXISTS (SELECT 1 FROM student_enrollments e WHERE e.studentId = users.studentId))`).run(...chunk);
+          db.prepare(`DELETE FROM users WHERE role = 'siswa' AND studentId IN (${ph}) AND NOT EXISTS (SELECT 1 FROM student_enrollments e WHERE e.studentId = users.studentId)`).run(...chunk);
+          db.prepare(`DELETE FROM students WHERE id IN (${ph}) AND NOT EXISTS (SELECT 1 FROM student_enrollments e WHERE e.studentId = students.id)`).run(...chunk);
         }
       });
       sendJson(res, 200, { ok: true, deleted: rows.length, kelas });
@@ -2027,7 +2272,7 @@ const server = http.createServer(async (req, res) => {
     // Assignments: Add one or bulk (validate active teacher, class & active subject, guard tahun, force sent=0)
     if (method === 'POST' && pathname === '/api/assignments') {
       if (!requireRole(req, res, ['admin'])) return;
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, 2 * 1024 * 1024);
       const { tahun: activeTahun } = getActivePeriod();
       if (body.tahun && String(body.tahun).trim() !== activeTahun) {
         return sendJson(res, 409, { error: `Tahun pelajaran aktif telah berubah menjadi ${activeTahun}. Silakan muat ulang halaman.` });
@@ -2152,7 +2397,7 @@ const server = http.createServer(async (req, res) => {
     if (method === 'PUT' && pathname === '/api/scores') {
       const user = requireRole(req, res, ['admin', 'guru']);
       if (!user) return;
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, 4 * 1024 * 1024);
       const { tahun: activeTahun, semester: activeSemester } = getActivePeriod();
       if ((body.tahun && String(body.tahun) !== activeTahun) || (body.semester && String(body.semester) !== activeSemester)) {
         return sendJson(res, 409, { error: `Periode aktif telah berubah menjadi ${activeTahun} (${activeSemester}). Silakan muat ulang halaman.` });
@@ -2243,17 +2488,15 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Activities: Add (user & level derived strictly from session to prevent log spoofing)
+    // Activities: Add (Admin-only; user, level & timestamp derived strictly from server)
     if (method === 'POST' && pathname === '/api/activities') {
-      const sessionUser = requireRole(req, res, ['admin', 'guru']);
+      const sessionUser = requireRole(req, res, ['admin']);
       if (!sessionUser) return;
-      const { activity, time } = await readJsonBody(req, 16 * 1024);
+      const { activity } = await readJsonBody(req, 16 * 1024);
       const cleanActivity = String(activity || '').trim().slice(0, 500);
       if (!cleanActivity) return sendJson(res, 400, { error: 'Aktivitas wajib diisi' });
-      const derivedLevel = sessionUser.role === 'admin' ? 'Admin' : 'Guru';
-      const cleanTime = String(time || 'Baru saja').trim().slice(0, 60) || 'Baru saja';
       db.prepare('INSERT INTO activities (user, level, activity, time) VALUES (?, ?, ?, ?)')
-        .run(sessionUser.displayName || sessionUser.username, derivedLevel, cleanActivity, cleanTime);
+        .run(sessionUser.displayName || sessionUser.username, 'Admin', cleanActivity, formatWibTimestamp());
       sendJson(res, 201, { ok: true });
       return;
     }
@@ -2262,7 +2505,7 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     console.error('[SERVER ERROR]', method, pathname, err);
     if (err && err.message === 'Payload too large') {
-      sendJson(res, 413, { error: 'Ukuran data terlalu besar (maksimal 15 MB)' }, { Connection: 'close' });
+      sendJson(res, 413, { error: 'Ukuran data terlalu besar' }, { Connection: 'close' });
     } else if (err instanceof SyntaxError) {
       sendJson(res, 400, { error: 'Format data JSON tidak valid' });
     } else if (err instanceof URIError || (err && err.code === 'ERR_INVALID_URL')) {

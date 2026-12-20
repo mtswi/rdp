@@ -16,6 +16,7 @@ function renderLeggerPage() {
     : [];
   const classRankMap = state.selectedRaporKelas ? getClassRankMap(state.selectedRaporKelas) : null;
   const previewSubs = getEffectiveSubjects(state.selectedRaporKelas || null).slice(0, 6);
+  const isViewer = isViewerRole();
 
   return `
     ${renderPageHeader(
@@ -54,12 +55,12 @@ function renderLeggerPage() {
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-2 bg-[#fbf8f1] p-3 rounded-lg border border-[#e7dcc3] text-xs">
-        <div class="font-semibold text-[#0f4c3a]">Pratinjau Kelas ${escapeHtml(state.selectedRaporKelas || '-')} (${classStudents.length} santri)</div>
+        <div class="font-semibold text-[#0f4c3a]">Pratinjau Kelas ${escapeHtml(state.selectedRaporKelas || '-')} (${classStudents.length} santri)${isViewer ? ' <span class="ml-1.5 text-sky-800 font-medium">• Unduh Excel dinonaktifkan (Mode Demo)</span>' : ''}</div>
         <div class="flex flex-wrap gap-2">
-          <button type="button" onclick="exportLeggerExcel('kelas')" class="px-3 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">Download Ledger Kelas ini</button>
+          <button type="button" ${isViewer ? 'disabled' : ''} onclick="exportLeggerExcel('kelas')" class="px-3 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold disabled:opacity-50 disabled:cursor-not-allowed">Download Ledger Kelas ini</button>
           ${!waliKelas ? `
-            <button type="button" onclick="exportLeggerExcel('tingkat')" class="px-3 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">Download Ledger Tingkat ini</button>
-            <button type="button" onclick="exportLeggerExcel('all')" class="px-3 py-1.5 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 font-semibold">Download Ledger Semua kelas</button>
+            <button type="button" ${isViewer ? 'disabled' : ''} onclick="exportLeggerExcel('tingkat')" class="px-3 py-1.5 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold disabled:opacity-50 disabled:cursor-not-allowed">Download Ledger Tingkat ini</button>
+            <button type="button" ${isViewer ? 'disabled' : ''} onclick="exportLeggerExcel('all')" class="px-3 py-1.5 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 font-semibold disabled:opacity-50 disabled:cursor-not-allowed">Download Ledger Semua kelas</button>
           ` : ''}
         </div>
       </div>
@@ -108,6 +109,7 @@ function renderLeggerPage() {
 
 
 async function exportLeggerExcel(scope = 'kelas') {
+  if (guardViewerDownload('Export Excel Ledger')) return;
   const validClassCodes = new Set(state.classes.map(c => c.kode));
   let targetStudents = state.students.filter(st => validClassCodes.has(st.kelas));
   let scopeLabel = 'Semua_Kelas';

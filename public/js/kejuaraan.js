@@ -1,10 +1,15 @@
 // ===================== RAPOR -> KEJUARAAN =====================
 function computeKejuaraanData() {
   const validClassCodes = new Set(state.classes.map(c => c.kode));
+  const rankMapByKelas = new Map();
+  for (const cls of state.classes) {
+    rankMapByKelas.set(cls.kode, getClassRankMap(cls.kode));
+  }
   const pool = state.students
     .filter(st => validClassCodes.has(st.kelas))
     .map(st => {
-      const t = computeStudentTotals(st);
+      const entry = rankMapByKelas.get(st.kelas)?.byId.get(st.id);
+      const t = entry ? entry.totals : computeStudentTotals(st);
       return { ...st, totalWeighted: t.totalWeighted, syariWeighted: t.syariWeighted, avg: t.avg, hasAnyScore: t.hasAnyScore };
     })
     .filter(st => st.hasAnyScore);
@@ -138,6 +143,7 @@ async function saveNomorSkKejuaraan() {
 }
 
 function openLampiranSkKejuaraanTab(autoPrint = false) {
+  if (autoPrint && guardViewerDownload('Cetak PDF Lampiran SK')) return;
   const inp = document.getElementById('input-nomor-sk');
   if (inp && !isViewerRole()) {
     const val = inp.value.trim();
@@ -227,7 +233,9 @@ function openLampiranSkKejuaraanTab(autoPrint = false) {
       Lampiran SK Kejuaraan • Nomor: <span class="font-mono">${escapeHtml(nomorSk)}</span>
     </div>
     <div class="flex items-center gap-2">
-      <button onclick="window.print()" class="px-4 py-1.5 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold shadow-sm">Download / Cetak PDF</button>
+      ${isViewerRole()
+        ? `<span class="px-3 py-1.5 rounded bg-sky-100 text-sky-900 border border-sky-300 font-bold">Mode Demo Publik — Cetak PDF Nonaktif</span>`
+        : `<button onclick="window.print()" class="px-4 py-1.5 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold shadow-sm">Download / Cetak PDF</button>`}
       <button onclick="window.close()" class="px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold">Tutup Tab</button>
     </div>
   </div>
@@ -293,7 +301,7 @@ function openLampiranSkKejuaraanTab(autoPrint = false) {
       </div>
     </div>
   </div>
-  ${autoPrint ? `<script>window.addEventListener('load', () => setTimeout(() => window.print(), 350));<\/script>` : ''}
+  ${autoPrint ? `<script>window.addEventListener('load', () => { const ready = (document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve(); Promise.race([ready, new Promise(r => setTimeout(r, 1200))]).then(() => setTimeout(() => window.print(), 150)); });<\/script>` : ''}
 </body>
 </html>`;
 
@@ -313,7 +321,7 @@ function renderKejuaraanPage() {
         `${escapeHtml(state.pesantren.nama)} • Tahun Pelajaran ${escapeHtml(state.pesantren.tahun)} (${escapeHtml(state.pesantren.semester)})`,
         `
           <button type="button" onclick="refreshStateFromServer(true).then(ok => { if (ok) showToast('Data kejuaraan diperbarui'); else if (state.authUser) showToast('Gagal memuat data dari server'); })" class="px-3 py-2 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 text-xs font-semibold">Refresh Data</button>
-          <button type="button" onclick="exportKejuaraanExcel()" class="px-3.5 py-2 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white text-xs font-semibold">Download Excel (.xlsx)</button>
+          <button type="button" ${isViewer ? 'disabled' : ''} onclick="exportKejuaraanExcel()" class="px-3.5 py-2 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed">Download Excel (.xlsx)</button>
         `
       )}
       <div class="rdp-card p-5 space-y-3">
@@ -331,7 +339,7 @@ function renderKejuaraanPage() {
             <button type="button" onclick="openLampiranSkKejuaraanTab(false)" class="px-3.5 py-2 rounded-lg border border-[#136048] bg-white hover:bg-emerald-50 text-[#0f4c3a] font-semibold">
               Pratinjau Lampiran SK (Tab Baru)
             </button>
-            <button type="button" onclick="openLampiranSkKejuaraanTab(true)" class="px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm">
+            <button type="button" ${isViewer ? 'disabled' : ''} onclick="openLampiranSkKejuaraanTab(true)" class="px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
               Download / Cetak PDF Lampiran SK
             </button>
           </div>
@@ -379,6 +387,7 @@ function renderKejuaraanPage() {
 
 
 async function exportKejuaraanExcel() {
+  if (guardViewerDownload('Export Excel Kejuaraan')) return;
   await ensureXlsxLoaded();
   if (typeof XLSX === 'undefined') {
     showToast('Library Excel (XLSX) belum termuat.');
@@ -421,13 +430,15 @@ function setStatusSort(key) {
   renderPage();
 }
 
-function renderStatusNilai() {
+function getStatusNilaiRows() {
   const groupMap = new Map();
+  const teacherById = new Map((state.teachers || []).map(x => [x.id, x]));
+  const subByArab = new Map((state.subjects || []).map(x => [x.namaArab, x]));
   for (const a of state.assignments) {
     const key = `${a.teacherId}__${a.mapel}`;
     if (!groupMap.has(key)) {
-      const t = state.teachers.find(x => x.id === a.teacherId);
-      const sub = state.subjects.find(x => x.namaArab === a.mapel);
+      const t = teacherById.get(a.teacherId);
+      const sub = subByArab.get(a.mapel);
       groupMap.set(key, {
         teacherId: a.teacherId,
         teacherName: t ? t.nama : a.teacherId,
@@ -438,26 +449,17 @@ function renderStatusNilai() {
     }
     groupMap.get(key).items.push({ id: a.id, kode: a.kode, sent: Boolean(a.sent), tingkat: getKelasTingkat(a.kode) });
   }
-
-  let rows = [...groupMap.values()].map((g, idx) => {
+  return [...groupMap.values()].map((g, idx) => {
     const sortedItems = sortClasses(g.items);
     const greenCount = sortedItems.filter(i => i.sent).length;
     const totalCount = sortedItems.length;
     const persen = totalCount > 0 ? Math.round((greenCount / totalCount) * 100) : 0;
-    return {
-      ...g,
-      origNo: idx + 1,
-      sortedItems,
-      greenCount,
-      totalCount,
-      persen
-    };
+    return { ...g, origNo: idx + 1, sortedItems, greenCount, totalCount, persen };
   });
+}
 
-  const countAllRows = rows.length;
-  const countIncomplete = rows.filter(r => r.persen < 100).length;
-  const countComplete = rows.filter(r => r.persen === 100).length;
-
+function renderStatusNilaiResultsHtml() {
+  let rows = getStatusNilaiRows();
   const sf = state.statusFilter || 'all';
   const sq = String(state.statusSearch || '').trim().toLowerCase();
   if (sf === 'incomplete') rows = rows.filter(r => r.persen < 100);
@@ -470,12 +472,9 @@ function renderStatusNilai() {
       r.sortedItems.some(it => String(it.kode || '').toLowerCase().includes(sq))
     );
   }
-
   const dir = state.statusSortDir === 'desc' ? -1 : 1;
   rows.sort((a, b) => {
-    if (state.statusSortKey === 'no') {
-      return dir * (a.origNo - b.origNo);
-    }
+    if (state.statusSortKey === 'no') return dir * (a.origNo - b.origNo);
     if (state.statusSortKey === 'mapel') {
       const mCmp = a.mapelName.localeCompare(b.mapelName, 'id', { sensitivity: 'base', numeric: true });
       if (mCmp !== 0) return dir * mCmp;
@@ -487,12 +486,7 @@ function renderStatusNilai() {
     if (gCmp !== 0) return dir * gCmp;
     return a.mapelName.localeCompare(b.mapelName, 'id', { sensitivity: 'base', numeric: true });
   });
-
-  const totalSentAll = state.assignments.filter(a => a.sent).length;
-  const totalAll = state.assignments.length;
-  const persenAll = totalAll > 0 ? Math.round((totalSentAll / totalAll) * 100) : 0;
   const canInspect = hasAdminView();
-
   const renderClassStatusChip = (r, item, extraCls = '') => {
     const cls = `inline-flex items-center gap-1 px-2 py-0.5 rounded font-bold text-xs shadow-sm ${extraCls} ${item.sent ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}`;
     if (!canInspect) {
@@ -500,33 +494,7 @@ function renderStatusNilai() {
     }
     return `<button type="button" data-teacher="${escapeHtml(r.teacherId)}" data-kelas="${escapeHtml(item.kode)}" data-mapel="${escapeHtml(r.mapel)}" onclick="openStatusNilaiItem(this.dataset.teacher, this.dataset.kelas, this.dataset.mapel)" class="${cls} hover:ring-2 hover:ring-[#c9a227] transition cursor-pointer" title="${item.sent ? 'Sudah dikirim' : 'Belum dikirim'} — Klik untuk buka Input Nilai ${escapeHtml(item.kode)}"><span aria-hidden="true">${item.sent ? '✓' : '✕'}</span><span>${escapeHtml(item.kode)}</span></button>`;
   };
-
   return `
-    ${renderPageHeader(
-      'Status Pengiriman Nilai Guru / Ustadz',
-      'Pantau progres pengiriman nilai per guru & mapel. Klik badge kelas untuk menindaklanjuti input nilai.',
-      `<span class="px-3 py-1.5 rounded-full bg-[#fbf8f1] border border-[#e7dcc3] text-xs font-bold text-[#0f4c3a] tabular-nums">Total Terkirim: ${totalSentAll}/${totalAll} (${persenAll}%)</span>`
-    )}
-    <div class="rdp-card p-5 space-y-4 text-xs">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#e7dcc3] pb-3">
-        <div class="flex flex-wrap items-center gap-1.5">
-          ${[
-            ['all', `Semua (${countAllRows})`],
-            ['incomplete', `Belum Selesai (${countIncomplete})`],
-            ['complete', `100% Terkirim (${countComplete})`]
-          ].map(([k, lbl]) => `
-            <button type="button" aria-pressed="${sf === k ? 'true' : 'false'}" onclick="state.statusFilter='${k}'; renderPage()" class="min-h-[34px] px-3 py-1 rounded-full font-semibold border transition ${sf === k ? 'bg-[#0f4c3a] text-[#f3e3b0] border-[#0f4c3a]' : 'bg-white text-slate-700 border-[#e7dcc3] hover:bg-[#fbf8f1]'}">${lbl}</button>
-          `).join('')}
-        </div>
-        <div class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-          <div class="hidden sm:flex items-center gap-2 text-xs">
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 text-white font-bold">✓ Terkirim</span>
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 text-white font-bold">✕ Draf</span>
-          </div>
-          <input id="status-search-input" type="search" aria-label="Cari guru, mata pelajaran, atau kelas" value="${escapeHtml(state.statusSearch || '')}" oninput="updateSearchAndRender('status-search-input', 'statusSearch', this.value)" placeholder="Cari guru, mapel, atau kelas..." class="w-full sm:w-60 border border-[#e7dcc3] rounded-lg px-3 py-1.5 bg-white text-xs" />
-        </div>
-      </div>
-
       <div class="hidden md:block rdp-table-wrap rounded-lg border border-[#e7dcc3]">
         <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
           <thead>
@@ -572,7 +540,6 @@ function renderStatusNilai() {
           </tbody>
         </table>
       </div>
-
       <div class="md:hidden space-y-2.5 rdp-mobile-cards">
         ${rows.length === 0 ? `
           <div role="status" class="p-6 text-center rounded-xl border border-dashed border-[#e7dcc3] bg-[#fbf8f1]/60 text-slate-500">
@@ -602,6 +569,48 @@ function renderStatusNilai() {
             </div>
           </div>
         `).join('')}
+      </div>
+  `;
+}
+
+function renderStatusNilai() {
+  const allRows = getStatusNilaiRows();
+  const countAllRows = allRows.length;
+  const countIncomplete = allRows.filter(r => r.persen < 100).length;
+  const countComplete = allRows.filter(r => r.persen === 100).length;
+  const sf = state.statusFilter || 'all';
+  const totalSentAll = state.assignments.filter(a => a.sent).length;
+  const totalAll = state.assignments.length;
+  const persenAll = totalAll > 0 ? Math.round((totalSentAll / totalAll) * 100) : 0;
+
+  return `
+    ${renderPageHeader(
+      'Status Pengiriman Nilai Guru / Ustadz',
+      'Pantau progres pengiriman nilai per guru & mapel. Klik badge kelas untuk menindaklanjuti input nilai.',
+      `<span class="px-3 py-1.5 rounded-full bg-[#fbf8f1] border border-[#e7dcc3] text-xs font-bold text-[#0f4c3a] tabular-nums">Total Terkirim: ${totalSentAll}/${totalAll} (${persenAll}%)</span>`
+    )}
+    <div class="rdp-card p-5 space-y-4 text-xs">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#e7dcc3] pb-3">
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${[
+            ['all', `Semua (${countAllRows})`],
+            ['incomplete', `Belum Selesai (${countIncomplete})`],
+            ['complete', `100% Terkirim (${countComplete})`]
+          ].map(([k, lbl]) => `
+            <button type="button" aria-pressed="${sf === k ? 'true' : 'false'}" onclick="state.statusFilter='${k}'; renderPage()" class="min-h-[34px] px-3 py-1 rounded-full font-semibold border transition ${sf === k ? 'bg-[#0f4c3a] text-[#f3e3b0] border-[#0f4c3a]' : 'bg-white text-slate-700 border-[#e7dcc3] hover:bg-[#fbf8f1]'}">${lbl}</button>
+          `).join('')}
+        </div>
+        <div class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+          <div class="hidden sm:flex items-center gap-2 text-xs">
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 text-white font-bold">✓ Terkirim</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 text-white font-bold">✕ Draf</span>
+          </div>
+          <input id="status-search-input" type="search" aria-label="Cari guru, mata pelajaran, atau kelas" value="${escapeHtml(state.statusSearch || '')}" oninput="updateSearchAndRender('status-search-input', 'statusSearch', this.value)" placeholder="Cari guru, mapel, atau kelas..." class="w-full sm:w-60 border border-[#e7dcc3] rounded-lg px-3 py-1.5 bg-white text-xs" />
+        </div>
+      </div>
+
+      <div id="status-nilai-results-box">
+        ${renderStatusNilaiResultsHtml()}
       </div>
     </div>
   `;

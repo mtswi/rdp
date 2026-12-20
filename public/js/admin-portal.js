@@ -123,6 +123,9 @@ async function downloadDatabaseBackup() {
 }
 
 function getAdminWaPreviewHtml(rawVal) {
+  if (isViewerRole()) {
+    return `<div class="text-sky-900 font-medium">Mode Demo Publik: nomor WhatsApp Admin/Operator dan tautan <strong>Tes Buka WhatsApp</strong> disembunyikan untuk mencegah spam.</div>`;
+  }
   const digits = normalizeWhatsAppNumber(rawVal);
   const waUrl = buildOperatorWhatsappUrl(rawVal, state.pesantren && state.pesantren.nama);
   if (waUrl) {
@@ -175,14 +178,18 @@ async function saveAdminInfoFromForm(e) {
 }
 
 function renderInformasiAdmin() {
-  const curWa = (state.pesantren && state.pesantren.adminWhatsapp) || '';
   const isViewer = isViewerRole();
+  const hasMaskedWa = Boolean(state.pesantren && state.pesantren.adminWhatsappMasked);
+  const curWa = (state.pesantren && state.pesantren.adminWhatsapp) || '';
+  const displayWa = isViewer
+    ? (hasMaskedWa ? '••••••••••••• (Disamarkan)' : 'Belum diatur')
+    : curWa;
   return `
     ${renderPageHeader('Informasi Admin', 'Atur nomor WhatsApp admin/operator pesantren yang tertaut ke tombol Hubungi Operator pada halaman login.', isViewer ? '' : renderDirtyBadge('info-admin'))}
     <form onsubmit="saveAdminInfoFromForm(event)" class="rdp-card p-5 max-w-xl space-y-4 text-xs">
       <div>
         <label for="admin-wa-input" class="block font-bold text-[#0f4c3a] mb-1">Nomor WhatsApp Admin / Operator</label>
-        <input id="admin-wa-input" type="tel" inputmode="tel" value="${escapeHtml(curWa)}" placeholder="Contoh: 081234567890 atau 6281234567890" ${isViewer ? 'readonly' : 'oninput="markFormDirty(\'info-admin\', true); updateAdminWaPreview();"'} class="w-full px-3 py-2.5 rounded-lg border border-[#e7dcc3] ${isViewer ? 'bg-slate-50 text-slate-600 cursor-default' : 'bg-white text-[#0f4c3a]'} text-sm focus:outline-none focus:ring-2 focus:ring-[#c9a227] focus:border-[#c9a227]" />
+        <input id="admin-wa-input" type="${isViewer ? 'text' : 'tel'}" ${isViewer ? 'readonly disabled' : 'inputmode="tel"'} value="${escapeHtml(displayWa)}" placeholder="Contoh: 081234567890 atau 6281234567890" ${isViewer ? '' : 'oninput="markFormDirty(\'info-admin\', true); updateAdminWaPreview();"'} class="w-full px-3 py-2.5 rounded-lg border border-[#e7dcc3] ${isViewer ? 'bg-slate-50 text-slate-600 cursor-not-allowed' : 'bg-white text-[#0f4c3a]'} text-sm focus:outline-none focus:ring-2 focus:ring-[#c9a227] focus:border-[#c9a227]" />
         <p class="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
           Awalan <code>08…</code> otomatis dikonversi ke format internasional <code>628…</code> saat disimpan. Kosongkan jika ingin menonaktifkan tautan WhatsApp di halaman login.
         </p>
@@ -368,7 +375,7 @@ function renderBackup() {
 
 // ===================== AKUN & HAK AKSES (ADMIN) =====================
 async function loadUsersList(showDoneToast = false) {
-  if (!state.authUser || !hasAdminView()) return false;
+  if (!state.authUser || !hasAdminView() || isViewerRole()) return false;
   if (state._usersLoading) return false;
   state._usersLoading = true;
   try {
@@ -387,17 +394,122 @@ async function loadUsersList(showDoneToast = false) {
   }
 }
 
-function renderUsersManagement() {
-  if (!state.usersLoaded && !state._usersLoading && location.protocol !== 'file:') {
-    loadUsersList();
-  }
+function getFilteredUsersList() {
   const q = (state.usersSearch || '').toLowerCase();
   const rf = state.usersRoleFilter || 'all';
-  const filtered = state.usersList.filter(u => {
+  return (state.usersList || []).filter(u => {
     if (rf !== 'all' && u.role !== rf) return false;
     if (!q) return true;
     return (u.username || '').toLowerCase().includes(q) || (u.displayName || '').toLowerCase().includes(q);
   });
+}
+
+function renderUsersResultsHtml() {
+  const filtered = getFilteredUsersList();
+  const pageSize = Number(state.usersPageSize || 50);
+  const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(filtered.length / pageSize)) : 1;
+  const curPage = Math.min(totalPages, Math.max(1, Number(state.usersPage || 1)));
+  state.usersPage = curPage;
+  const startIdx = pageSize > 0 ? (curPage - 1) * pageSize : 0;
+  const pageRows = pageSize > 0 ? filtered.slice(startIdx, startIdx + pageSize) : filtered;
+  const teacherById = new Map((state.teachers || []).map(t => [t.id, t]));
+  const studentById = new Map((state.students || []).map(s => [s.id, s]));
+  const isViewer = isViewerRole();
+
+  return `
+      <div class="rdp-table-wrap rounded-lg border border-[#e7dcc3]">
+        <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
+          <thead>
+            <tr class="bg-[#fbf8f1] border-b border-[#e7dcc3] font-bold text-[#0f4c3a]">
+              <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center w-10">No</th>
+              <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Username / NUPTK / NISN</th>
+              <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Nama Tampilan</th>
+              <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">Role</th>
+              <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Tautan Data</th>
+              <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">Status Password</th>
+              <th class="px-3 py-2.5 text-center">Aksi</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[#e7dcc3]">
+            ${pageRows.length === 0 ? `
+              <tr><td colspan="7" class="px-4 py-6 text-center text-slate-500 italic">Tidak ada akun yang cocok.</td></tr>
+            ` : pageRows.map((u, i) => {
+              const linked = u.role === 'guru'
+                ? (teacherById.get(u.teacherId)?.nama || u.teacherId || '-')
+                : (u.role === 'siswa'
+                  ? (studentById.get(u.studentId)?.nama || `ID ${u.studentId || '-'}`)
+                  : (u.role === 'viewer' ? 'Akses Lihat Semua (Demo)' : 'Akses Penuh'));
+              const badgeCls = u.role === 'admin'
+                ? 'bg-[#0f4c3a]/10 text-[#0f4c3a] border border-[#0f4c3a]/25'
+                : (u.role === 'viewer'
+                  ? 'bg-sky-100 text-sky-800 border border-sky-200'
+                  : (u.role === 'guru' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'));
+              return `
+                <tr class="hover:bg-[#fbf8f1]">
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${startIdx + i + 1}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono font-semibold">${escapeHtml(u.username)}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold">${escapeHtml(u.displayName)}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${badgeCls}">${escapeHtml(u.role)}</span></td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-slate-600">${escapeHtml(linked)}</td>
+                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center"><span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">Aktif (Terenkripsi)</span></td>
+                  <td class="px-3 py-2 text-center space-x-1 whitespace-nowrap">
+                    ${isViewer ? '<span class="text-slate-500 italic">Hanya Lihat</span>' : `
+                      <button type="button" data-uname="${escapeHtml(u.username)}" onclick="resetUserPassword(${u.id}, this.dataset.uname)" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 font-semibold">Reset Password</button>
+                      <button type="button" onclick="deleteUserAccount(${u.id})" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold">Hapus</button>
+                    `}
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-3 text-xs text-slate-600">
+        <div>
+          Menampilkan <b class="text-[#0f4c3a] tabular-nums">${filtered.length === 0 ? 0 : startIdx + 1}–${Math.min(filtered.length, startIdx + pageRows.length)}</b> dari <b class="text-[#0f4c3a] tabular-nums">${filtered.length}</b> akun
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <label for="users-page-size" class="text-slate-500">Per halaman:</label>
+          <select id="users-page-size" onchange="state.usersPageSize=Number(this.value); state.usersPage=1; document.getElementById('users-results-box').innerHTML=renderUsersResultsHtml();" class="border border-[#e7dcc3] rounded-lg px-2 py-1 bg-white font-semibold text-[#0f4c3a]">
+            <option value="50" ${pageSize === 50 ? 'selected' : ''}>50</option>
+            <option value="100" ${pageSize === 100 ? 'selected' : ''}>100</option>
+            <option value="0" ${pageSize === 0 ? 'selected' : ''}>Semua</option>
+          </select>
+          ${totalPages > 1 ? `
+            <button type="button" ${curPage <= 1 ? 'disabled' : ''} onclick="state.usersPage=${Math.max(1, curPage - 1)}; document.getElementById('users-results-box').innerHTML=renderUsersResultsHtml();" class="px-2.5 py-1 rounded-lg border border-[#e7dcc3] bg-white hover:bg-[#fbf8f1] font-semibold disabled:opacity-40">&larr; Prev</button>
+            <span class="font-semibold text-[#0f4c3a] tabular-nums">Hal ${curPage} / ${totalPages}</span>
+            <button type="button" ${curPage >= totalPages ? 'disabled' : ''} onclick="state.usersPage=${Math.min(totalPages, curPage + 1)}; document.getElementById('users-results-box').innerHTML=renderUsersResultsHtml();" class="px-2.5 py-1 rounded-lg border border-[#e7dcc3] bg-white hover:bg-[#fbf8f1] font-semibold disabled:opacity-40">Next &rarr;</button>
+          ` : ''}
+        </div>
+      </div>
+  `;
+}
+
+function renderUsersManagement() {
+  const isViewer = isViewerRole();
+  if (isViewer) {
+    return `
+      ${renderPageHeader(
+        'Manajemen Akun & Hak Akses',
+        'Pengelolaan akun login Admin, Guru (NUPTK), dan Santri (NISN).'
+      )}
+      <div id="viewer-users-locked-card" role="status" class="rdp-card p-6 max-w-2xl space-y-3 text-xs">
+        <div class="flex items-start gap-3">
+          <span class="w-10 h-10 rounded-xl bg-sky-100 text-sky-800 border border-sky-200 flex items-center justify-center text-base font-bold flex-shrink-0" aria-hidden="true">🔒</span>
+          <div class="space-y-1.5">
+            <h2 class="text-sm font-extrabold text-[#0f4c3a]">Daftar Akun Login Disembunyikan (Mode Demo Publik)</h2>
+            <p class="text-slate-700 leading-relaxed">
+              Demi keamanan kredensial pesantren, daftar username login asli (akun <b>Admin</b>, <b>NUPTK Guru</b>, dan <b>NISN Santri</b>) serta fitur tambah akun, reset password, dan hapus akun ditutup pada <b>Mode Demo Publik</b> dan diblokir langsung dari server (<code>HTTP 403</code>).
+            </p>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (!state.usersLoaded && !state._usersLoading && location.protocol !== 'file:') {
+    loadUsersList();
+  }
+  const rf = state.usersRoleFilter || 'all';
   const countByRole = {
     all: state.usersList.length,
     admin: state.usersList.filter(u => u.role === 'admin').length,
@@ -405,7 +517,6 @@ function renderUsersManagement() {
     guru: state.usersList.filter(u => u.role === 'guru').length,
     siswa: state.usersList.filter(u => u.role === 'siswa').length
   };
-  const isViewer = isViewerRole();
 
   return `
     ${renderPageHeader(
@@ -449,57 +560,13 @@ function renderUsersManagement() {
             ['guru', 'Guru'],
             ['siswa', 'Siswa']
           ].map(([k, lbl]) => `
-            <button type="button" aria-pressed="${rf === k ? 'true' : 'false'}" onclick="state.usersRoleFilter='${k}'; renderPage()" class="min-h-[34px] px-3 py-1 rounded-full font-semibold border transition ${rf === k ? 'bg-[#0f4c3a] text-[#f3e3b0] border-[#0f4c3a]' : 'bg-white text-slate-700 border-[#e7dcc3] hover:bg-[#fbf8f1]'}">${lbl} (${countByRole[k]})</button>
+            <button type="button" aria-pressed="${rf === k ? 'true' : 'false'}" onclick="state.usersRoleFilter='${k}'; state.usersPage=1; renderPage()" class="min-h-[34px] px-3 py-1 rounded-full font-semibold border transition ${rf === k ? 'bg-[#0f4c3a] text-[#f3e3b0] border-[#0f4c3a]' : 'bg-white text-slate-700 border-[#e7dcc3] hover:bg-[#fbf8f1]'}">${lbl} (${countByRole[k]})</button>
           `).join('')}
         </div>
         <input id="users-search-input" type="search" aria-label="Cari username atau nama tampilan" value="${escapeHtml(state.usersSearch || '')}" oninput="updateSearchAndRender('users-search-input', 'usersSearch', this.value)" placeholder="Cari username / nama..." class="border border-[#e7dcc3] rounded-lg px-3 py-1.5 w-full sm:w-56 bg-white" />
       </div>
-      <div class="rdp-table-wrap rounded-lg border border-[#e7dcc3]">
-        <table class="w-full text-left border-collapse text-xs rdp-table-sticky">
-          <thead>
-            <tr class="bg-[#fbf8f1] border-b border-[#e7dcc3] font-bold text-[#0f4c3a]">
-              <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center w-10">No</th>
-              <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Username / NUPTK / NISN</th>
-              <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Nama Tampilan</th>
-              <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">Role</th>
-              <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Tautan Data</th>
-              <th class="px-3 py-2.5 border-r border-[#e7dcc3] text-center">Status Password</th>
-              <th class="px-3 py-2.5 text-center">Aksi</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[#e7dcc3]">
-            ${filtered.length === 0 ? `
-              <tr><td colspan="7" class="px-4 py-6 text-center text-slate-400 italic">Tidak ada akun yang cocok.</td></tr>
-            ` : filtered.map((u, i) => {
-              const linked = u.role === 'guru'
-                ? (state.teachers.find(t => t.id === u.teacherId)?.nama || u.teacherId || '-')
-                : (u.role === 'siswa'
-                  ? (state.students.find(s => s.id === u.studentId)?.nama || `ID ${u.studentId || '-'}`)
-                  : (u.role === 'viewer' ? 'Akses Lihat Semua (Demo)' : 'Akses Penuh'));
-              const badgeCls = u.role === 'admin'
-                ? 'bg-[#0f4c3a]/10 text-[#0f4c3a] border border-[#0f4c3a]/25'
-                : (u.role === 'viewer'
-                  ? 'bg-sky-100 text-sky-800 border border-sky-200'
-                  : (u.role === 'guru' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'));
-              return `
-                <tr class="hover:bg-[#fbf8f1]">
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center">${i + 1}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-mono font-semibold">${escapeHtml(u.username)}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold">${escapeHtml(u.displayName)}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${badgeCls}">${escapeHtml(u.role)}</span></td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-slate-600">${escapeHtml(linked)}</td>
-                  <td class="px-3 py-2 border-r border-[#e7dcc3] text-center"><span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">Aktif (Terenkripsi)</span></td>
-                  <td class="px-3 py-2 text-center space-x-1 whitespace-nowrap">
-                    ${isViewer ? '<span class="text-slate-400 italic">Hanya Lihat</span>' : `
-                      <button type="button" data-uname="${escapeHtml(u.username)}" onclick="resetUserPassword(${u.id}, this.dataset.uname)" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 font-semibold">Reset Password</button>
-                      <button type="button" onclick="deleteUserAccount(${u.id})" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-semibold">Hapus</button>
-                    `}
-                  </td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
+      <div id="users-results-box">
+        ${renderUsersResultsHtml()}
       </div>
     </div>
   `;
@@ -597,92 +664,6 @@ function buildSiswaRaporLockedCard(displayTahun, displaySemester) {
     </div>
   `;
 }
-
-function renderSiswaDashboard() {
-  const st = getLoggedInStudent();
-  if (!st) return `<div class="bg-white rounded border p-6 text-xs">Data santri tidak ditemukan.</div>`;
-  const clsObj = state.classes.find(c => c.kode === st.kelas);
-  const wali = clsObj && clsObj.waliId ? state.teachers.find(t => t.id === clsObj.waliId) : null;
-  const isLocked = Boolean(st.raporLocked) || (state.mode === 'siswa' && !state.pesantren.raporReleased);
-
-  if (isLocked) {
-    return `
-      <div class="space-y-4">
-        <div class="bg-white rounded border border-[#e7dcc3] shadow-sm p-5 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div class="text-xs text-slate-500">Portal Santri / Siswa • ${escapeHtml(state.pesantren.tahun)} (${escapeHtml(state.pesantren.semester)})</div>
-            <h2 class="text-lg font-bold text-slate-900 mt-0.5">${escapeHtml(st.nama)}</h2>
-            <div class="text-xs text-slate-600 mt-1">
-              NISN: <span class="font-mono font-semibold">${escapeHtml(st.nisn || '-')}</span> • Kelas: <b>${escapeHtml(st.kelas || '-')}</b> • Wali Kelas: <b>${escapeHtml(wali ? wali.nama : '-')}</b>
-            </div>
-          </div>
-          <button onclick="navigate('siswa-profil')" class="px-4 py-2 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white text-xs font-semibold">Cek Data Diri Santri</button>
-        </div>
-        ${buildSiswaRaporLockedCard(state.pesantren.tahun, state.pesantren.semester)}
-      </div>
-    `;
-  }
-
-  const { totalWeighted, avg, hasAnyScore } = computeStudentTotals(st);
-  const { rank, totalStudents } = getStudentRank(st.id);
-
-  return `
-    <div class="space-y-4">
-      <div class="bg-white rounded border border-[#e7dcc3] shadow-sm p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div class="text-xs text-slate-500">Portal Santri / Siswa • ${escapeHtml(state.pesantren.tahun)} (${escapeHtml(state.pesantren.semester)})</div>
-          <h2 class="text-lg font-bold text-slate-900 mt-0.5">${escapeHtml(st.nama)}</h2>
-          <div class="text-xs text-slate-600 mt-1">
-            NISN: <span class="font-mono font-semibold">${escapeHtml(st.nisn)}</span> • Kelas: <b>${escapeHtml(st.kelas)}</b> • Wali Kelas: <b>${escapeHtml(wali ? wali.nama : '-')}</b>
-          </div>
-        </div>
-        <button onclick="navigate('siswa-rapor')" class="px-4 py-2 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white text-xs font-semibold">Lihat &amp; Cetak Rapor Saya (PDF)</button>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div class="rounded bg-[#c9a227] text-[#2b2200] p-4 shadow-sm border border-[#a07d18]/40"><div class="text-2xl font-bold tabular-nums">${hasAnyScore ? avg.toFixed(2) : '–'}</div><div class="text-xs mt-1">Rata-rata Nilai${hasAnyScore ? ` (${escapeHtml(getPredikatArab(avg))})` : ''}</div></div>
-        <div class="rounded bg-[#136048] text-white p-4 shadow-sm"><div class="text-2xl font-bold tabular-nums">${hasAnyScore ? `#${rank} <span class="text-sm font-normal">/ ${totalStudents}</span>` : '–'}</div><div class="text-xs mt-1">Peringkat Sementara</div></div>
-        <div class="rounded bg-[#1d7a5c] text-white p-4 shadow-sm"><div class="text-2xl font-bold tabular-nums">${hasAnyScore ? totalWeighted : '–'}</div><div class="text-xs mt-1">Total Nilai Terbobot</div></div>
-      </div>
-
-      <div class="bg-white rounded border border-[#e7dcc3] shadow-sm overflow-hidden">
-        <div class="px-4 py-3 border-b bg-[#fbf8f1] font-bold text-xs text-slate-800">Daftar Nilai Mata Pelajaran</div>
-        <table class="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr class="bg-slate-50 border-b font-bold">
-              <th class="px-3 py-2 text-center w-10">No</th>
-              <th class="px-3 py-2">Mata Pelajaran</th>
-              <th class="px-3 py-2 text-right arabic-font text-sm">اسم المادة</th>
-              <th class="px-3 py-2 text-center">Jam</th>
-              <th class="px-3 py-2 text-center">Nilai</th>
-              <th class="px-3 py-2 text-center">Predikat</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y">
-            ${state.subjects.map((sub, i) => {
-              const rawVal = st.scores ? st.scores[sub.id] : undefined;
-              const hasVal = hasScoreValue(rawVal);
-              const sc = hasVal ? Number(rawVal) : null;
-              const subKkm = getSubjectKkm(sub);
-              const isBelowKkm = hasVal && sc < subKkm;
-              return `
-                <tr>
-                  <td class="px-3 py-2 text-center">${i + 1}</td>
-                  <td class="px-3 py-2 font-semibold">${escapeHtml(sub.namaId)}</td>
-                  <td class="px-3 py-2 text-right arabic-font text-base">${escapeHtml(sub.namaArab)}</td>
-                  <td class="px-3 py-2 text-center">${sub.jam}</td>
-                  <td class="px-3 py-2 text-center font-bold tabular-nums${isBelowKkm ? ' text-[#d90000]' : ''}">${hasVal ? sc : '–'}</td>
-                  <td class="px-3 py-2 text-center arabic-font text-sm font-bold${isBelowKkm ? ' text-[#d90000]' : ''}">${hasVal ? escapeHtml(getPredikatArab(sc, subKkm)) : '–'}</td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  `;
-}
-
 
 function renderSiswaRapor() {
   const st = getLoggedInStudent();
@@ -876,7 +857,7 @@ function renderSiswaProfil() {
 
 function renderSiswaPassword() {
   const eyeBtns = (id) => `
-    <button type="button" onclick="togglePasswordVisibility('${id}', this)" class="absolute inset-y-0 right-0 px-2.5 flex items-center text-slate-400 hover:text-[#0f4c3a] focus:outline-none" title="Tampilkan / Sembunyikan Password" aria-label="Tampilkan atau sembunyikan password">
+    <button type="button" onclick="togglePasswordVisibility('${id}', this)" class="absolute inset-y-0 right-0 px-2.5 flex items-center text-slate-400 hover:text-[#0f4c3a] focus:outline-none" title="Tampilkan / Sembunyikan Password" aria-label="Tampilkan atau sembunyikan password" aria-pressed="false">
       <svg class="w-4 h-4 eye-open" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
       <svg class="w-4 h-4 eye-closed hidden" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/></svg>
     </button>
@@ -1020,6 +1001,7 @@ function applyAllLocalScoreDrafts() {
 
   // Hanya terapkan draft lokal saat Guru berada di halaman input nilai (jangan mencemari Rapor/Ledger Wali Kelas)
   if (state.page !== 'penilaian') return;
+  let draftChanged = false;
   for (const { key, keyKelas, subId } of matchingKeys) {
     try {
       const map = JSON.parse(localStorage.getItem(key) || '{}');
@@ -1030,13 +1012,20 @@ function applyAllLocalScoreDrafts() {
           const v = map[String(st.id)];
           if (v === null || v === '') {
             delete st.scores[subId];
+            draftChanged = true;
           } else {
             const n = Number(v);
-            if (Number.isFinite(n) && n >= 0 && n <= 100) st.scores[subId] = Math.round(n);
+            if (Number.isFinite(n) && n >= 0 && n <= 100) {
+              st.scores[subId] = Math.round(n);
+              draftChanged = true;
+            }
           }
         }
       });
     } catch (_) {}
+  }
+  if (draftChanged && typeof invalidateScoreCalcCache === 'function') {
+    invalidateScoreCalcCache();
   }
 }
 
@@ -1044,6 +1033,7 @@ function applyRemoteStatePayload(remote, preserveNav = true, preserveScoreFocus 
   if (!remote || !state.authUser) return false;
   if (!remote.pesantren || !remote.pesantren.mediaOmitted) {
     state._mediaStamp = (remote.pesantren && remote.pesantren.mediaStamp) || computeLocalMediaStamp(remote.pesantren);
+    if (typeof writeCachedMedia === 'function') writeCachedMedia(remote.pesantren);
   }
   state.pesantren = remote.pesantren;
   state.bobot = remote.bobot;
@@ -1054,6 +1044,8 @@ function applyRemoteStatePayload(remote, preserveNav = true, preserveScoreFocus 
   state.students = remote.students;
   state.mutatedStudents = Array.isArray(remote.mutatedStudents) ? remote.mutatedStudents : [];
   state.activities = remote.activities;
+  state._lastStateSyncAt = Date.now();
+  if (typeof invalidateScoreCalcCache === 'function') invalidateScoreCalcCache();
   if (!preserveNav && state.authUser) applyAuthRole(state.authUser);
   if (state.authUser && hasAdminView()) {
     if (!state.teachers.some(t => t.id === state.activeTeacherId) && state.teachers.length > 0) {
@@ -1063,16 +1055,21 @@ function applyRemoteStatePayload(remote, preserveNav = true, preserveScoreFocus 
   applyAllLocalScoreDrafts();
   updateSidebarLogo();
   updateFooterPesantren();
-  renderTeacherSwitcherOptions();
+  if (state.mode !== 'guru') renderTeacherSwitcherOptions();
   renderModeButtons();
   renderSidebar();
   const activeEl = document.activeElement;
   const isEditingScoreCell = preserveScoreFocus && state.page === 'penilaian' && activeEl && (
-    (activeEl.id && activeEl.id.startsWith('nilai-cell-'))
+    (activeEl.id && (activeEl.id.startsWith('nilai-cell-') || activeEl.id.startsWith('nilai-mob-')))
     || activeEl.id === 'default-nilai-input'
     || activeEl.id === 'default-nilai-input-mob'
   );
-  if (!isEditingScoreCell) {
+  const mainEl = document.getElementById('main-content');
+  const isEditingDirtyField = preserveNav && activeEl
+    && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT')
+    && mainEl && mainEl.contains(activeEl)
+    && state.dirtyForms && Object.values(state.dirtyForms).some(Boolean);
+  if (!isEditingScoreCell && !isEditingDirtyField) {
     renderPage();
   }
   return true;
@@ -1104,7 +1101,13 @@ async function loadDbState() {
 function trapFocusInOverlay(overlay, ev) {
   if (!overlay || overlay.classList.contains('hidden') || ev.key !== 'Tab') return false;
   const focusables = Array.from(overlay.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
-    .filter(el => el.offsetParent !== null);
+    .filter((el) => {
+      if (el.tabIndex < 0) return false;
+      if (el.getAttribute('aria-hidden') === 'true' || el.closest('[aria-hidden="true"]')) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      return el.getClientRects().length > 0;
+    });
   if (focusables.length === 0) return false;
   const first = focusables[0];
   const last = focusables[focusables.length - 1];
@@ -1220,8 +1223,20 @@ function renderLoadingSkeleton() {
 
 async function initApp() {
   renderLoadingSkeleton();
-  const boot = await apiCall('GET', '/api/bootstrap');
+  const cachedMedia = typeof readCachedMedia === 'function' ? readCachedMedia() : null;
+  const boot = await apiCall('GET', cachedMedia ? '/api/bootstrap?omitMedia=1' : '/api/bootstrap');
   if (boot && boot.authenticated && boot.user && boot.state) {
+    if (boot.state.pesantren && boot.state.pesantren.mediaOmitted) {
+      if (cachedMedia && boot.state.pesantren.mediaStamp === cachedMedia.mediaStamp) {
+        boot.state.pesantren.logoDataUrl = cachedMedia.logoDataUrl || null;
+        boot.state.pesantren.watermarkDataUrl = cachedMedia.watermarkDataUrl || null;
+        boot.state.pesantren.mediaOmitted = false;
+        state._mediaStamp = cachedMedia.mediaStamp;
+      } else {
+        const fullState = await apiCall('GET', '/api/state');
+        if (fullState) boot.state = fullState;
+      }
+    }
     applyAuthRole(boot.user);
     const ok = applyRemoteStatePayload(boot.state, false, false);
     if (ok) {

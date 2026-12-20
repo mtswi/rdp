@@ -9,24 +9,51 @@ const {
   parseAndValidatePredikatConfig
 } = require('./shared/validation');
 
+const PBKDF2_ITERATIONS = 50000;
+const PBKDF2_KEYLEN = 32;
+
+function isLegacyPasswordHash(storedHash) {
+  return typeof storedHash === 'string' && storedHash.length > 0 && !storedHash.startsWith('pbkdf2$sha256$');
+}
+
 function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
-  return `${salt}:${derived}`;
+  const saltBuf = crypto.randomBytes(16);
+  const derived = crypto.pbkdf2Sync(String(password), saltBuf, PBKDF2_ITERATIONS, PBKDF2_KEYLEN, 'sha256').toString('hex');
+  return `pbkdf2$sha256$${PBKDF2_ITERATIONS}$${saltBuf.toString('hex')}$${derived}`;
 }
 
 function hashPasswordAsync(password) {
   return new Promise((resolve, reject) => {
-    const salt = crypto.randomBytes(16).toString('hex');
-    crypto.scrypt(String(password), salt, 64, (err, derived) => {
+    const saltBuf = crypto.randomBytes(16);
+    crypto.pbkdf2(String(password), saltBuf, PBKDF2_ITERATIONS, PBKDF2_KEYLEN, 'sha256', (err, derived) => {
       if (err) return reject(err);
-      resolve(`${salt}:${derived.toString('hex')}`);
+      resolve(`pbkdf2$sha256$${PBKDF2_ITERATIONS}$${saltBuf.toString('hex')}$${derived.toString('hex')}`);
     });
   });
 }
 
+function parsePbkdf2Hash(storedHash) {
+  if (!storedHash || typeof storedHash !== 'string' || !storedHash.startsWith('pbkdf2$sha256$')) return null;
+  const parts = storedHash.split('$');
+  if (parts.length !== 5) return null;
+  const iter = Number(parts[2]);
+  const saltHex = parts[3];
+  const keyHex = parts[4];
+  if (!Number.isInteger(iter) || iter < 1000 || iter > 200000) return null;
+  if (!saltHex || saltHex.length < 16 || saltHex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(saltHex)) return null;
+  if (!keyHex || keyHex.length !== 64 || !/^[0-9a-f]+$/i.test(keyHex)) return null;
+  return { iter, saltBuf: Buffer.from(saltHex, 'hex'), keyBuf: Buffer.from(keyHex, 'hex') };
+}
+
 function verifyPassword(password, storedHash) {
-  if (!storedHash || typeof storedHash !== 'string' || !storedHash.includes(':')) return false;
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  const pbk = parsePbkdf2Hash(storedHash);
+  if (pbk) {
+    const derived = crypto.pbkdf2Sync(String(password), pbk.saltBuf, pbk.iter, pbk.keyBuf.length, 'sha256');
+    if (derived.length !== pbk.keyBuf.length) return false;
+    return crypto.timingSafeEqual(derived, pbk.keyBuf);
+  }
+  if (!storedHash.includes(':')) return false;
   const [salt, keyHex] = storedHash.split(':');
   if (!salt || !keyHex || keyHex.length !== 128 || !/^[0-9a-f]+$/i.test(keyHex)) return false;
   const derived = crypto.scryptSync(String(password), salt, 64);
@@ -37,7 +64,16 @@ function verifyPassword(password, storedHash) {
 
 function verifyPasswordAsync(password, storedHash) {
   return new Promise((resolve) => {
-    if (!storedHash || typeof storedHash !== 'string' || !storedHash.includes(':')) return resolve(false);
+    if (!storedHash || typeof storedHash !== 'string') return resolve(false);
+    const pbk = parsePbkdf2Hash(storedHash);
+    if (pbk) {
+      crypto.pbkdf2(String(password), pbk.saltBuf, pbk.iter, pbk.keyBuf.length, 'sha256', (err, derived) => {
+        if (err || derived.length !== pbk.keyBuf.length) return resolve(false);
+        resolve(crypto.timingSafeEqual(derived, pbk.keyBuf));
+      });
+      return;
+    }
+    if (!storedHash.includes(':')) return resolve(false);
     const [salt, keyHex] = storedHash.split(':');
     if (!salt || !keyHex || keyHex.length !== 128 || !/^[0-9a-f]+$/i.test(keyHex)) return resolve(false);
     crypto.scrypt(String(password), salt, 64, (err, derived) => {
@@ -308,15 +344,17 @@ function ensureIndexes() {
   }
 
   db.exec(`
+    DROP INDEX IF EXISTS idx_assignments_tahun_teacher;
     CREATE INDEX IF NOT EXISTS idx_classes_tahun ON classes(tahun);
-    CREATE INDEX IF NOT EXISTS idx_assignments_tahun_teacher ON assignments(tahun, teacherId, kode, mapel);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_assignments_unique ON assignments(tahun, teacherId, kode, mapel);
+    CREATE INDEX IF NOT EXISTS idx_assignments_tahun_kode ON assignments(tahun, kode);
     CREATE INDEX IF NOT EXISTS idx_assignment_periods_period ON assignment_periods(tahun, semester);
     CREATE INDEX IF NOT EXISTS idx_enrollments_tahun_kelas ON student_enrollments(tahun, kelas);
     CREATE INDEX IF NOT EXISTS idx_enrollments_period_kelas ON student_enrollments(tahun, semester, kelas, status);
     CREATE INDEX IF NOT EXISTS idx_attendance_period ON student_attendance(tahun, semester);
     CREATE INDEX IF NOT EXISTS idx_scores_period ON scores(tahun, semester);
     CREATE INDEX IF NOT EXISTS idx_scores_student_period ON scores(studentId, tahun, semester);
+    CREATE INDEX IF NOT EXISTS idx_scores_subject ON scores(subjectId);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(userId);
     CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(createdAt);
     CREATE INDEX IF NOT EXISTS idx_users_teacher ON users(teacherId);
@@ -466,6 +504,9 @@ function seedUsersIfEmpty() {
 
   // Default Admin / Proktor
   ins.run('admin', hashPassword('admin123'), 'admin', 'Proktor / Admin Pesantren', null, null);
+
+  // Default Public Demo / Viewer (read-only + PII masked)
+  ins.run('demo', hashPassword('demo123'), 'viewer', 'Akun Demo Publik', null, null);
 
   // Default Guru accounts (each teacher by short id)
   const teachers = db.prepare('SELECT id, nama FROM teachers').all();
@@ -824,4 +865,4 @@ function getFullState(opts = {}) {
   };
 }
 
-module.exports = { db, DB_PATH, getFullState, carryOverEnrollmentsToGenap, buildDefaultPredikatConfig, parseAndValidatePredikatConfig, hashPassword, hashPasswordAsync, verifyPassword, verifyPasswordAsync, runInTransaction };
+module.exports = { db, DB_PATH, getFullState, carryOverEnrollmentsToGenap, buildDefaultPredikatConfig, parseAndValidatePredikatConfig, hashPassword, hashPasswordAsync, verifyPassword, verifyPasswordAsync, isLegacyPasswordHash, runInTransaction };

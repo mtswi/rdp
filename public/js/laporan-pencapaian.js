@@ -876,12 +876,12 @@
             </div>
             ${effectiveMode === 'kelas' ? `
               <div class="flex flex-wrap items-center gap-2">
-                <label class="font-semibold text-[#0f4c3a]">Tingkat:</label>
+                <label for="sel-laporan-tingkat" class="font-semibold text-[#0f4c3a]">Tingkat:</label>
                 <select id="sel-laporan-tingkat" onchange="selectLaporanPencapaianTingkat(this.value)" class="border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white font-semibold">
                   <option value="">Semua Tingkat</option>
                   ${tingkats.map(tk => `<option value="${escapeHtml(tk)}" ${state.selectedRaporTingkat === tk ? 'selected' : ''}>Kelas ${escapeHtml(tk)}</option>`).join('')}
                 </select>
-                <label class="font-semibold text-[#0f4c3a] ml-1">Kelas:</label>
+                <label for="sel-laporan-kelas" class="font-semibold text-[#0f4c3a] ml-1">Kelas:</label>
                 <select id="sel-laporan-kelas" onchange="selectLaporanPencapaianKelas(this.value)" class="border border-[#e7dcc3] rounded-lg px-2.5 py-1.5 bg-white font-semibold">
                   ${matchingClasses.length === 0 ? '<option value="">-- Tidak ada kelas --</option>' : matchingClasses.map(c => `<option value="${escapeHtml(c.kode)}" ${state.selectedRaporKelas === c.kode ? 'selected' : ''}>Kelas ${escapeHtml(c.kode)}</option>`).join('')}
                 </select>
@@ -891,7 +891,7 @@
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" onclick="openLaporanPencapaianPrintTab(false)" class="px-3.5 py-2 rounded-lg border border-[#136048] bg-white hover:bg-emerald-50 text-[#0f4c3a] font-semibold">Pratinjau Laporan (Tab Baru)</button>
-          <button type="button" onclick="openLaporanPencapaianPrintTab(true)" class="px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm">Cetak / Download PDF</button>
+          <button type="button" ${(typeof isViewerRole === 'function' && isViewerRole()) ? 'disabled' : ''} onclick="openLaporanPencapaianPrintTab(true)" class="px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">Cetak / Download PDF</button>
         </div>
       </div>
     `;
@@ -931,6 +931,9 @@
   }
 
   function openLaporanPencapaianPrintTab(autoPrint = false) {
+    if (autoPrint && typeof guardViewerDownload === 'function' && guardViewerDownload('Cetak PDF Laporan Pencapaian')) {
+      return;
+    }
     const { waliKelas } = getLaporanContext();
     const effectiveMode = waliKelas ? 'kelas' : (state.laporanPencapaianMode || 'kelas');
     if (effectiveMode === 'kelas' && !state.selectedRaporKelas) {
@@ -1181,7 +1184,9 @@
   <div class="no-print max-w-[210mm] mx-auto mb-4 bg-white border border-[#e7dcc3] rounded-lg shadow-sm px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
     <div class="font-bold text-[#0f4c3a]">Laporan Pencapaian Santri — Rapat Akhir Semester</div>
     <div class="flex items-center gap-2">
-      <button onclick="window.print()" class="px-4 py-1.5 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold shadow-sm">Download / Cetak PDF</button>
+      ${(typeof isViewerRole === 'function' && isViewerRole())
+        ? `<span class="px-3 py-1.5 rounded bg-sky-100 text-sky-900 border border-sky-300 font-bold">Mode Demo Publik — Cetak PDF Nonaktif</span>`
+        : `<button onclick="window.print()" class="px-4 py-1.5 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold shadow-sm">Download / Cetak PDF</button>`}
       <button onclick="window.close()" class="px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold">Tutup Tab</button>
     </div>
   </div>
@@ -1202,15 +1207,13 @@
       ${contentHtml}
     </div>
   </div>
+  ${autoPrint ? `<script>window.addEventListener('load', () => { const ready = (document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve(); Promise.race([ready, new Promise(r => setTimeout(r, 1200))]).then(() => setTimeout(() => { try { window.focus(); window.print(); } catch (_) {} }, 150)); });<\/script>` : ''}
 </body>
 </html>`;
 
     win.document.open();
     win.document.write(docHtml);
     win.document.close();
-    if (autoPrint) {
-      setTimeout(() => { try { win.focus(); win.print(); } catch (_) {} }, 400);
-    }
   }
 
   root.computeClassAchievementReport = computeClassAchievementReport;

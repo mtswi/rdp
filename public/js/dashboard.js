@@ -1,11 +1,59 @@
 // ===================== PROKTOR DASHBOARD =====================
-function renderProktorDashboard() {
+function renderActivityResultsHtml() {
   const q = String(state.activitySearch || '').toLowerCase();
   const filtered = (state.activities || []).filter(a =>
     String(a.user || '').toLowerCase().includes(q) ||
     String(a.level || '').toLowerCase().includes(q) ||
     String(a.activity || '').toLowerCase().includes(q)
   );
+  if (filtered.length === 0) {
+    return `
+      <div role="status" class="py-8 px-4 text-center border border-dashed border-[#e7dcc3] rounded-xl bg-[#fbf8f1]/60 space-y-2">
+        <div class="text-sm font-bold text-[#0f4c3a]">${q ? 'Aktivitas tidak ditemukan' : 'Belum ada catatan aktivitas'}</div>
+        <p class="text-xs text-slate-600">${q ? `Tidak ada log aktivitas yang cocok dengan "${escapeHtml(state.activitySearch)}".` : 'Aktivitas login, unggah nilai, dan perubahan pengaturan akan muncul di sini.'}</p>
+        ${q ? `<button type="button" onclick="updateSearchAndRender('activity-search-input', 'activitySearch', '')" class="mt-1 px-3 py-1.5 rounded-lg border border-[#136048] bg-white hover:bg-[#f0f7f4] text-[#0f4c3a] text-xs font-semibold">Reset Pencarian</button>` : ''}
+      </div>
+    `;
+  }
+  return `
+    <div class="hidden md:block rdp-table-wrap rounded-lg border border-[#e7dcc3]">
+      <table class="w-full text-left border-collapse text-sm rdp-table-sticky">
+        <thead>
+          <tr class="bg-[#fbf8f1] border-b border-[#e7dcc3] font-bold text-[#0f4c3a] text-xs">
+            <th class="px-3 py-2.5 border-r border-[#e7dcc3]">User</th>
+            <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Level</th>
+            <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Aktivitas</th>
+            <th class="px-3 py-2.5">Waktu</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-[#e7dcc3]">
+          ${filtered.map(a => `
+            <tr class="hover:bg-[#fbf8f1]/70">
+              <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(a.user)}</td>
+              <td class="px-3 py-2 border-r border-[#e7dcc3]"><span class="px-2 py-0.5 rounded-full bg-[#fbf8f1] border border-[#e7dcc3] text-xs font-semibold text-[#0f4c3a]">${escapeHtml(a.level)}</span></td>
+              <td class="px-3 py-2 border-r border-[#e7dcc3] text-slate-700">${escapeHtml(a.activity)}</td>
+              <td class="px-3 py-2 text-xs text-slate-500 whitespace-nowrap">${escapeHtml(a.time)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+    <div class="md:hidden space-y-2.5 rdp-mobile-cards">
+      ${filtered.map(a => `
+        <div class="rounded-xl border border-[#e7dcc3] bg-[#fbf8f1]/50 p-3 space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-xs text-[#0f4c3a] truncate">${escapeHtml(a.user)}</span>
+            <span class="px-2 py-0.5 rounded-full bg-white border border-[#e7dcc3] text-[11px] font-semibold text-[#0f4c3a] flex-shrink-0">${escapeHtml(a.level)}</span>
+          </div>
+          <div class="text-xs text-slate-700 leading-snug">${escapeHtml(a.activity)}</div>
+          <div class="text-[11px] text-slate-500">${escapeHtml(a.time)}</div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderProktorDashboard() {
   const p = state.pesantren || {};
   const activeTeachersCount = getActiveTeachers().length;
   const activeSubjectsCount = (state.subjects || []).filter(s => s.active !== false).length;
@@ -94,49 +142,8 @@ function renderProktorDashboard() {
             <h2 class="font-bold text-base text-[#0f4c3a]">Aktivitas Terbaru</h2>
             <input id="activity-search-input" type="search" aria-label="Cari aktivitas" value="${escapeHtml(state.activitySearch)}" oninput="updateSearchAndRender('activity-search-input', 'activitySearch', this.value)" placeholder="Cari aktivitas..." class="w-full sm:w-56 border border-[#e7dcc3] bg-white rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#c9a227]" />
           </div>
-          <div class="p-4">
-            ${filtered.length === 0 ? `
-              <div role="status" class="py-8 px-4 text-center border border-dashed border-[#e7dcc3] rounded-xl bg-[#fbf8f1]/60 space-y-2">
-                <div class="text-sm font-bold text-[#0f4c3a]">${q ? 'Aktivitas tidak ditemukan' : 'Belum ada catatan aktivitas'}</div>
-                <p class="text-xs text-slate-600">${q ? `Tidak ada log aktivitas yang cocok dengan "${escapeHtml(state.activitySearch)}".` : 'Aktivitas login, unggah nilai, dan perubahan pengaturan akan muncul di sini.'}</p>
-                ${q ? `<button type="button" onclick="updateSearchAndRender('activity-search-input', 'activitySearch', '')" class="mt-1 px-3 py-1.5 rounded-lg border border-[#136048] bg-white hover:bg-[#f0f7f4] text-[#0f4c3a] text-xs font-semibold">Reset Pencarian</button>` : ''}
-              </div>
-            ` : `
-              <div class="hidden md:block rdp-table-wrap rounded-lg border border-[#e7dcc3]">
-                <table class="w-full text-left border-collapse text-sm rdp-table-sticky">
-                  <thead>
-                    <tr class="bg-[#fbf8f1] border-b border-[#e7dcc3] font-bold text-[#0f4c3a] text-xs">
-                      <th class="px-3 py-2.5 border-r border-[#e7dcc3]">User</th>
-                      <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Level</th>
-                      <th class="px-3 py-2.5 border-r border-[#e7dcc3]">Aktivitas</th>
-                      <th class="px-3 py-2.5">Waktu</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-[#e7dcc3]">
-                    ${filtered.map(a => `
-                      <tr class="hover:bg-[#fbf8f1]/70">
-                        <td class="px-3 py-2 border-r border-[#e7dcc3] font-semibold text-slate-900">${escapeHtml(a.user)}</td>
-                        <td class="px-3 py-2 border-r border-[#e7dcc3]"><span class="px-2 py-0.5 rounded-full bg-[#fbf8f1] border border-[#e7dcc3] text-xs font-semibold text-[#0f4c3a]">${escapeHtml(a.level)}</span></td>
-                        <td class="px-3 py-2 border-r border-[#e7dcc3] text-slate-700">${escapeHtml(a.activity)}</td>
-                        <td class="px-3 py-2 text-xs text-slate-500 whitespace-nowrap">${escapeHtml(a.time)}</td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
-              <div class="md:hidden space-y-2.5 rdp-mobile-cards">
-                ${filtered.map(a => `
-                  <div class="rounded-xl border border-[#e7dcc3] bg-[#fbf8f1]/50 p-3 space-y-1.5">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="font-bold text-xs text-[#0f4c3a] truncate">${escapeHtml(a.user)}</span>
-                      <span class="px-2 py-0.5 rounded-full bg-white border border-[#e7dcc3] text-[11px] font-semibold text-[#0f4c3a] flex-shrink-0">${escapeHtml(a.level)}</span>
-                    </div>
-                    <div class="text-xs text-slate-700 leading-snug">${escapeHtml(a.activity)}</div>
-                    <div class="text-[11px] text-slate-500">${escapeHtml(a.time)}</div>
-                  </div>
-                `).join('')}
-              </div>
-            `}
+          <div id="activity-results-box" class="p-4">
+            ${renderActivityResultsHtml()}
           </div>
         </div>
       </div>
@@ -189,6 +196,9 @@ function renderProktorDashboard() {
 
 // ===================== PROFIL PESANTREN (WITH LOGO UPLOAD) =====================
 function renderProfilPesantren() {
+  if (!state.dirtyForms?.profil && !state.dirtyForms?.pengaturan && typeof captureCleanSettingsSnapshot === 'function') {
+    captureCleanSettingsSnapshot();
+  }
   const m = state.pesantren;
   const isViewer = isViewerRole();
   const roAttr = isViewer ? 'readonly' : '';
@@ -285,6 +295,7 @@ async function saveProfilFromForm() {
   });
   if (r && r.ok) {
     markFormDirty('profil', false);
+    if (typeof captureCleanSettingsSnapshot === 'function') captureCleanSettingsSnapshot();
     updateLoginBranding(state.pesantren);
     updateFooterPesantren();
     showToast('Profil Pesantren berhasil disimpan ke database');
@@ -309,6 +320,8 @@ function handleLogoUpload(e) {
     if (res && res.ok) {
       state.pesantren.logoDataUrl = compressed;
       state._mediaStamp = computeLocalMediaStamp(state.pesantren);
+      if (typeof writeCachedMedia === 'function') writeCachedMedia(state.pesantren);
+      if (typeof captureCleanSettingsSnapshot === 'function') captureCleanSettingsSnapshot();
       updateSidebarLogo();
       renderPage();
       showToast('Logo pesantren berhasil dioptimalkan & disimpan!');
@@ -326,8 +339,23 @@ function updateLoginBranding(p) {
   const logoBox = document.getElementById('login-logo-box');
   if (logoBox) {
     logoBox.innerHTML = isSafeImageDataUrl(p.logoDataUrl)
-      ? `<img src="${escapeHtml(p.logoDataUrl)}" alt="Logo Pesantren" class="max-w-full max-h-full object-contain" />`
-      : `<img src="/assets/rdp-icon.png" alt="Logo Pesantren" class="max-w-full max-h-full object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><svg class="rdp-brand-fallback" style="display:none;width:100%;height:100%;" viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="2" y="2" width="32" height="32" rx="8" fill="#e8f5ee"/><path d="M18 9.5c-3.8 0-7.2 1.1-9.2 2.4v12.8c2.2-1.1 5.4-1.8 9.2-1.8s7 .7 9.2 1.8V11.9c-2-1.3-5.4-2.4-9.2-2.4z" stroke="#0f4c3a" stroke-width="2" stroke-linejoin="round" fill="#fff"/><path d="M18 9.5v13.4" stroke="#0f4c3a" stroke-width="1.8" stroke-linecap="round"/><path d="M25.5 7.5a3.2 3.2 0 0 0 0 5.5 2.7 2.7 0 1 1 0-5.5z" fill="#c9a227"/></svg>`;
+      ? `<img src="${escapeHtml(p.logoDataUrl)}" alt="Logo Pesantren" width="52" height="52" decoding="async" class="max-w-full max-h-full object-contain" />`
+      : `<img src="/assets/rdp-icon.png" alt="Logo Pesantren" width="52" height="52" decoding="async" class="max-w-full max-h-full object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><svg class="rdp-brand-fallback" style="display:none;width:100%;height:100%;" viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="2" y="2" width="32" height="32" rx="8" fill="#e8f5ee"/><path d="M18 9.5c-3.8 0-7.2 1.1-9.2 2.4v12.8c2.2-1.1 5.4-1.8 9.2-1.8s7 .7 9.2 1.8V11.9c-2-1.3-5.4-2.4-9.2-2.4z" stroke="#0f4c3a" stroke-width="2" stroke-linejoin="round" fill="#fff"/><path d="M18 9.5v13.4" stroke="#0f4c3a" stroke-width="1.8" stroke-linecap="round"/><path d="M25.5 7.5a3.2 3.2 0 0 0 0 5.5 2.7 2.7 0 1 1 0-5.5z" fill="#c9a227"/></svg>`;
+  }
+  if (!state.authUser && p.mediaStamp && !p.hasWatermark) {
+    if (state.pesantren) {
+      state.pesantren.logoDataUrl = p.logoDataUrl || null;
+      state.pesantren.watermarkDataUrl = null;
+    }
+    state._mediaStamp = p.mediaStamp;
+    if (typeof writeCachedMedia === 'function') {
+      writeCachedMedia({
+        mediaStamp: p.mediaStamp,
+        logoDataUrl: p.logoDataUrl || null,
+        watermarkDataUrl: null,
+        mediaOmitted: false
+      });
+    }
   }
   const nameEl = document.getElementById('login-pesantren-name');
   if (nameEl && p.nama) nameEl.textContent = p.nama;
@@ -407,6 +435,8 @@ function handleWatermarkUpload(e) {
       state.pesantren.watermarkDataUrl = compressed;
       state.pesantren.watermarkType = 'image';
       state._mediaStamp = computeLocalMediaStamp(state.pesantren);
+      if (typeof writeCachedMedia === 'function') writeCachedMedia(state.pesantren);
+      if (typeof captureCleanSettingsSnapshot === 'function') captureCleanSettingsSnapshot();
       renderPage();
       showToast('Gambar watermark rapor berhasil dioptimalkan & disimpan!');
     }
@@ -537,6 +567,9 @@ function resetPredikatDefaults() {
 }
 
 function renderLembagaPengaturan() {
+  if (!state.dirtyForms?.profil && !state.dirtyForms?.pengaturan && typeof captureCleanSettingsSnapshot === 'function') {
+    captureCleanSettingsSnapshot();
+  }
   const m = state.pesantren;
   const isViewer = isViewerRole();
   const disAttr = isViewer ? 'disabled' : '';

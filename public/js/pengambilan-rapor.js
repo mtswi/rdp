@@ -227,6 +227,7 @@
     const hasSelected = Boolean(selectedKode) && sortedClasses.length > 0;
     const semLabel = (state.pesantren && state.pesantren.semester) || 'Ganjil';
     const thnLabel = (state.pesantren && state.pesantren.tahun) || '2026/2027';
+    const isViewer = typeof isViewerRole === 'function' && isViewerRole();
 
     return `
       <div class="space-y-4">
@@ -254,14 +255,14 @@
           </div>
           <div class="flex flex-wrap items-center gap-2">
             ${!waliKelas && sortedClasses.length > 0 ? `
-              <button id="btn-pengambilan-print-all" type="button" onclick="openDaftarPengambilanRaporTab(false, true)" class="px-3.5 py-2 rounded-lg border border-[#a07d18] bg-white hover:bg-[#fbf8f1] text-[#0f4c3a] font-semibold">
+              <button id="btn-pengambilan-print-all" type="button" ${isViewer ? 'disabled' : ''} onclick="openDaftarPengambilanRaporTab(false, true)" class="px-3.5 py-2 rounded-lg border border-[#a07d18] bg-white hover:bg-[#fbf8f1] text-[#0f4c3a] font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
                 Pratinjau Semua Kelas (${sortedClasses.length})
               </button>
             ` : ''}
             <button id="btn-pengambilan-preview" type="button" ${hasSelected ? '' : 'disabled'} onclick="openDaftarPengambilanRaporTab(false, false)" class="px-3.5 py-2 rounded-lg border border-[#136048] bg-white hover:bg-emerald-50 text-[#0f4c3a] font-semibold disabled:opacity-40">
               Pratinjau Cetak (Tab Baru)
             </button>
-            <button id="btn-pengambilan-print" type="button" ${hasSelected ? '' : 'disabled'} onclick="openDaftarPengambilanRaporTab(true, false)" class="px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm disabled:opacity-40">
+            <button id="btn-pengambilan-print" type="button" ${hasSelected && !isViewer ? '' : 'disabled'} onclick="openDaftarPengambilanRaporTab(true, false)" class="px-4 py-2 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed">
               Cetak / Download PDF
             </button>
           </div>
@@ -282,6 +283,9 @@
   }
 
   async function openDaftarPengambilanRaporTab(autoPrint = false, printAllClasses = false) {
+    if ((autoPrint || printAllClasses) && typeof guardViewerDownload === 'function' && guardViewerDownload('Cetak / Pratinjau Massal Pengambilan Rapor')) {
+      return;
+    }
     const { waliKelas, sortedClasses } = getPengambilanClassContext();
     const isAll = Boolean(printAllClasses) && !waliKelas;
     const targetClasses = isAll
@@ -302,23 +306,23 @@
     const m = state.pesantren || {};
     const printAssets = { bakedLogoUrl: null, bakedWatermarkUrl: null };
     try {
-      if (typeof bakeImageDataUrl === 'function' && safeLogoUrlLocal(m.logoDataUrl)) {
-        printAssets.bakedLogoUrl = await bakeImageDataUrl(m.logoDataUrl, { maxDim: 240, quality: 0.9 });
+      if (typeof compressImageDataUrl === 'function' && safeLogoUrlLocal(m.logoDataUrl)) {
+        printAssets.bakedLogoUrl = await compressImageDataUrl(m.logoDataUrl, { maxDim: 240, quality: 0.88, flattenWhite: true });
       }
       const wmType = m.watermarkType || 'logo';
-      if (wmType === 'logo' && safeLogoUrlLocal(m.logoDataUrl) && typeof bakeImageDataUrl === 'function') {
-        printAssets.bakedWatermarkUrl = await bakeImageDataUrl(m.logoDataUrl, {
-          maxDim: 520,
+      if (wmType === 'logo' && safeLogoUrlLocal(m.logoDataUrl) && typeof compressImageDataUrl === 'function') {
+        printAssets.bakedWatermarkUrl = await compressImageDataUrl(m.logoDataUrl, {
+          maxDim: 420,
           quality: 0.72,
-          grayscale: m.watermarkColor === 'bw',
+          grayscale: (m.watermarkColor || 'color') === 'grayscale',
           opacity: Number(m.watermarkOpacity ?? 0.08),
           flattenWhite: true
         });
-      } else if (wmType === 'image' && safeLogoUrlLocal(m.watermarkDataUrl) && typeof bakeImageDataUrl === 'function') {
-        printAssets.bakedWatermarkUrl = await bakeImageDataUrl(m.watermarkDataUrl, {
-          maxDim: 520,
+      } else if (wmType === 'image' && safeLogoUrlLocal(m.watermarkDataUrl) && typeof compressImageDataUrl === 'function') {
+        printAssets.bakedWatermarkUrl = await compressImageDataUrl(m.watermarkDataUrl, {
+          maxDim: 420,
           quality: 0.72,
-          grayscale: m.watermarkColor === 'bw',
+          grayscale: (m.watermarkColor || 'color') === 'grayscale',
           opacity: Number(m.watermarkOpacity ?? 0.08),
           flattenWhite: true
         });
@@ -326,6 +330,11 @@
         printAssets.bakedWatermarkUrl = await bakeTextWatermarkDataUrl(m);
       }
     } catch (_) { /* fallback ke aset mentah */ }
+
+    if (targetClasses.length > 1 && typeof createPrintBlobUrlIfPossible === 'function') {
+      if (printAssets.bakedLogoUrl) printAssets.bakedLogoUrl = createPrintBlobUrlIfPossible(printAssets.bakedLogoUrl);
+      if (printAssets.bakedWatermarkUrl) printAssets.bakedWatermarkUrl = createPrintBlobUrlIfPossible(printAssets.bakedWatermarkUrl);
+    }
 
     const sheetsHtml = targetClasses.map((kode, idx) =>
       buildDaftarPengambilanSheetHtml(kode, null, printAssets, idx === targetClasses.length - 1)
@@ -361,20 +370,20 @@
       Daftar Pengambilan Rapor • ${isAll ? `Semua Kelas (${targetClasses.length} kelas)` : `Kelas ${escLocal(targetClasses[0])}`} • Semester ${escLocal(m.semester || 'Ganjil')} (${escLocal(m.tahun || '2026/2027')})
     </div>
     <div class="flex items-center gap-2">
-      <button onclick="window.print()" class="px-4 py-1.5 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold shadow-sm">Download / Cetak PDF</button>
+      ${(typeof isViewerRole === 'function' && isViewerRole())
+        ? `<span class="px-3 py-1.5 rounded bg-sky-100 text-sky-900 border border-sky-300 font-bold">Mode Demo Publik — Cetak PDF Nonaktif</span>`
+        : `<button onclick="window.print()" class="px-4 py-1.5 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold shadow-sm">Download / Cetak PDF</button>`}
       <button onclick="window.close()" class="px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold">Tutup Tab</button>
     </div>
   </div>
   ${sheetsHtml}
+  ${autoPrint ? `<script>window.addEventListener('load', () => { const ready = (document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve(); Promise.race([ready, new Promise(r => setTimeout(r, 1200))]).then(() => setTimeout(() => { try { window.focus(); window.print(); } catch (_) {} }, 150)); });<\/script>` : ''}
 </body>
 </html>`;
 
     win.document.open();
     win.document.write(docHtml);
     win.document.close();
-    if (autoPrint) {
-      setTimeout(() => { try { win.focus(); win.print(); } catch (_) {} }, 400);
-    }
   }
 
   root.selectPengambilanTingkat = selectPengambilanTingkat;

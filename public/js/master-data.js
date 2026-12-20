@@ -36,6 +36,7 @@ async function savePengaturanFromForm() {
   const r = await savePesantrenPartial(payload);
   if (r && r.ok) {
     markFormDirty('pengaturan', false);
+    if (typeof captureCleanSettingsSnapshot === 'function') captureCleanSettingsSnapshot();
     if (periodChanged) resetPeriodCachedSelections();
     const ok = await refreshStateFromServer(true);
     if (ok) {
@@ -329,7 +330,7 @@ function renderDataGuru() {
   const isViewer = isViewerRole();
   return `
     ${renderPageHeader('Data Guru / Ustadz', 'Tambah guru secara manual atau upload Excel (.xlsx/.csv). Akun login otomatis dibuat menggunakan NUPTK & Password.', isViewer ? `
-      <button type="button" onclick="downloadTeacherTemplate()" class="px-3 py-2 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 text-xs font-semibold">Template (.xlsx)</button>
+      <button type="button" disabled class="px-3 py-2 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] text-xs font-semibold opacity-50 cursor-not-allowed">Template (.xlsx)</button>
     ` : `
       <button type="button" onclick="document.getElementById('form-add-teacher').classList.toggle('hidden')" class="px-3 py-2 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white text-xs font-semibold">+ Tambah Guru</button>
       <button type="button" onclick="downloadTeacherTemplate()" class="px-3 py-2 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 text-xs font-semibold">Template (.xlsx)</button>
@@ -499,6 +500,7 @@ async function deleteTeacher(id) {
 }
 
 async function downloadTeacherTemplate() {
+  if (guardViewerDownload('Download Template Guru Excel')) return;
   await ensureXlsxLoaded();
   if (typeof XLSX === 'undefined') {
     showToast('Library Excel (XLSX) belum termuat.');

@@ -167,13 +167,15 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_classes_tahun ON classes(tahun);
-CREATE INDEX IF NOT EXISTS idx_assignments_unique ON assignments(tahun, teacherId, kode, mapel);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_assignments_unique ON assignments(tahun, teacherId, kode, mapel);
+CREATE INDEX IF NOT EXISTS idx_assignments_tahun_kode ON assignments(tahun, kode);
 CREATE INDEX IF NOT EXISTS idx_assignment_periods_period ON assignment_periods(tahun, semester);
 CREATE INDEX IF NOT EXISTS idx_enrollments_tahun_kelas ON student_enrollments(tahun, kelas);
 CREATE INDEX IF NOT EXISTS idx_enrollments_period_kelas ON student_enrollments(tahun, semester, kelas, status);
 CREATE INDEX IF NOT EXISTS idx_attendance_period ON student_attendance(tahun, semester);
 CREATE INDEX IF NOT EXISTS idx_scores_period ON scores(tahun, semester);
 CREATE INDEX IF NOT EXISTS idx_scores_student_period ON scores(studentId, tahun, semester);
+CREATE INDEX IF NOT EXISTS idx_scores_subject ON scores(subjectId);
 CREATE INDEX IF NOT EXISTS idx_students_nisn ON students(nisn);
 CREATE INDEX IF NOT EXISTS idx_teachers_nuptk ON teachers(nuptk);
 CREATE INDEX IF NOT EXISTS idx_users_teacher ON users(teacherId);

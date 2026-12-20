@@ -136,11 +136,98 @@ test('viewer role has full read-only admin visibility and cannot mutate database
     return { status: res.status, headers: res.headers, json, text };
   };
 
-  // 1. Login as default admin and create a viewer account
+  // 1. Login as default admin, seed sensitive PII data, and verify admin can read /api/users
   const adminLogin = await api('POST', '/api/login', { username: 'admin', password: 'admin123' });
   assert.equal(adminLogin.status, 200);
   const adminCookie = extractCookie(adminLogin.headers.get('set-cookie'));
   assert.ok(adminCookie.startsWith('rdp_session='));
+
+  const setWa = await api('PUT', '/api/pesantren', { adminWhatsapp: '081234567890' }, adminCookie);
+  assert.equal(setWa.status, 200);
+
+  const addTeacher = await api(
+    'POST',
+    '/api/teachers',
+    {
+      nama: 'Ust. Rahasia PII',
+      namaArab: 'أحمد',
+      nuptk: '9538761234567890',
+      nip: '198001012010011001',
+      ttl: 'Banyumas, 01-01-1980',
+      pendidikan: 'S1',
+      password: 'Password123'
+    },
+    adminCookie
+  );
+  assert.equal(addTeacher.status, 201);
+
+  const baseForClass = await api('GET', '/api/state', undefined, adminCookie);
+  assert.equal(baseForClass.status, 200);
+  const sampleKelas = baseForClass.json.classes[0].kode;
+  const activeTahun = baseForClass.json.pesantren.tahun;
+  const activeSemester = baseForClass.json.pesantren.semester;
+
+  const addStudent = await api(
+    'POST',
+    '/api/students',
+    {
+      tahun: activeTahun,
+      semester: activeSemester,
+      students: [{
+        nama: 'Santri Uji PII',
+        kelas: sampleKelas,
+        nis: '778899',
+        nisn: '0138811379',
+        nik: '3302011234560001',
+        tempatLahir: 'Banyumas',
+        tglLahir: '15-07-2013',
+        jk: 'Laki-laki',
+        alamat: 'Jl. Rahasia No. 42 RT 01 RW 02',
+        telp: '081298765432',
+        ayah: 'Budi Santoso',
+        ibu: 'Siti Aminah',
+        wali: 'Budi Santoso'
+      }]
+    },
+    adminCookie
+  );
+  assert.equal(addStudent.status, 201);
+
+  const addMutasi = await api(
+    'POST',
+    '/api/students',
+    {
+      tahun: activeTahun,
+      semester: activeSemester,
+      students: [{
+        nama: 'Santri Mutasi PII',
+        kelas: sampleKelas,
+        nis: '554433',
+        nisn: '0199887766',
+        jk: 'Perempuan'
+      }]
+    },
+    adminCookie
+  );
+  assert.equal(addMutasi.status, 201);
+  const mutasiId = addMutasi.json.id;
+  const markMutasi = await api(
+    'PUT',
+    `/api/students/${mutasiId}/status`,
+    {
+      tahun: activeTahun,
+      semester: activeSemester,
+      status: 'mutasi_keluar',
+      mutasiCatatan: 'Pindah ikut orang tua rahasia',
+      mutasiTanggal: '2026-10-15'
+    },
+    adminCookie
+  );
+  assert.equal(markMutasi.status, 200);
+
+  const adminUsersList = await api('GET', '/api/users', undefined, adminCookie);
+  assert.equal(adminUsersList.status, 200);
+  assert.ok(adminUsersList.json.users.some((u) => u.username === 'demo' && u.role === 'viewer'));
 
   const createViewer = await api(
     'POST',
@@ -167,7 +254,16 @@ test('viewer role has full read-only admin visibility and cannot mutate database
 
   await api('POST', '/api/logout', undefined, adminCookie);
 
-  // 2. Login as viewer
+  // 2. Verify seeded public demo account ('demo' / 'demo123') works with viewer role
+  const demoLogin = await api('POST', '/api/login', { username: 'demo', password: 'demo123' });
+  assert.equal(demoLogin.status, 200);
+  assert.equal(demoLogin.json.user.role, 'viewer');
+  assert.equal(demoLogin.json.mustChangePassword, false);
+  const demoCookie = extractCookie(demoLogin.headers.get('set-cookie'));
+  assert.ok(demoCookie.startsWith('rdp_session='));
+  await api('POST', '/api/logout', undefined, demoCookie);
+
+  // 3. Login as viewer
   const viewerLogin = await api('POST', '/api/login', { username: 'buyer_demo', password: 'viewer123' });
   assert.equal(viewerLogin.status, 200);
   assert.equal(viewerLogin.json.user.role, 'viewer');
@@ -175,7 +271,7 @@ test('viewer role has full read-only admin visibility and cannot mutate database
   const viewerCookie = extractCookie(viewerLogin.headers.get('set-cookie'));
   assert.ok(viewerCookie.startsWith('rdp_session='));
 
-  // 3. Read endpoints work with full Admin visibility (minus secrets)
+  // 4. Read endpoints return masked PII & hide admin WA and user list
   const boot = await api('GET', '/api/bootstrap', undefined, viewerCookie);
   assert.equal(boot.status, 200);
   assert.equal(boot.json.authenticated, true);
@@ -190,16 +286,51 @@ test('viewer role has full read-only admin visibility and cannot mutate database
   const fullState = await api('GET', '/api/state', undefined, viewerCookie);
   assert.equal(fullState.status, 200);
   assert.equal(fullState.json.pesantren.nama, baselineNama);
+  assert.equal(fullState.json.pesantren.adminWhatsapp, '');
+  assert.equal(fullState.json.pesantren.adminWhatsappMasked, true);
+  assert.equal(boot.json.state.pesantren.adminWhatsapp, '');
+  assert.equal(boot.json.state.pesantren.adminWhatsappMasked, true);
 
-  const usersList = await api('GET', '/api/users', undefined, viewerCookie);
-  assert.equal(usersList.status, 200);
-  assert.ok(Array.isArray(usersList.json.users));
-  assert.ok(usersList.json.users.some((u) => u.username === 'buyer_demo' && u.role === 'viewer'));
-  for (const u of usersList.json.users) {
-    assert.equal('passwordHash' in u, false);
+  const piiTeacher = fullState.json.teachers.find((tr) => tr.nama === 'Ust. Rahasia PII');
+  assert.ok(piiTeacher);
+  assert.ok(!String(piiTeacher.nuptk || '').includes('9538761234567890'));
+  assert.ok(!String(piiTeacher.nip || '').includes('198001012010011001'));
+  assert.equal(piiTeacher.ttl, 'Disamarkan, ••-••-••••');
+
+  const piiStudent = fullState.json.students.find((s) => s.nama === 'Santri Uji PII');
+  assert.ok(piiStudent);
+  assert.ok(!String(piiStudent.nis || '').includes('778899'));
+  assert.ok(!String(piiStudent.nisn || '').includes('0138811379'));
+  assert.ok(!String(piiStudent.nik || '').includes('3302011234560001'));
+  assert.ok(!String(piiStudent.alamat || '').includes('Rahasia'));
+  assert.ok(!String(piiStudent.telp || '').includes('081298765432'));
+  assert.ok(!String(piiStudent.ayah || '').includes('Budi'));
+  assert.ok(!String(piiStudent.ibu || '').includes('Siti'));
+  assert.ok(!String(piiStudent.wali || '').includes('Santoso'));
+  assert.equal(piiStudent.tglLahir, '••-••-••••');
+
+  const piiMutasi = fullState.json.mutatedStudents.find((s) => s.nama === 'Santri Mutasi PII');
+  assert.ok(piiMutasi);
+  assert.ok(!String(piiMutasi.nisn || '').includes('0199887766'));
+  assert.equal(piiMutasi.mutasiCatatan, 'Catatan disamarkan (Mode Demo)');
+  assert.equal(piiMutasi.mutasiTanggal, '••••-••-••');
+
+  // Ensure activities never expose raw admin display names or raw student NISNs
+  const rawAdminAct = fullState.json.activities.find((a) => a.level === 'Admin');
+  if (rawAdminAct) {
+    assert.equal(rawAdminAct.user, 'Admin / Operator');
   }
+  assert.ok(!fullState.text.includes('3302011234560001'));
+  assert.ok(!fullState.text.includes('0138811379'));
+  assert.ok(!fullState.text.includes('081298765432'));
+  assert.ok(!fullState.text.includes('6281234567890'));
+  assert.ok(!fullState.text.includes('9538761234567890'));
 
-  // 4. Backup DB and password changes are strictly forbidden (403)
+  // /api/users MUST be forbidden for public Demo/Viewer (403)
+  const usersList = await api('GET', '/api/users', undefined, viewerCookie);
+  assert.equal(usersList.status, 403);
+
+  // 5. Backup DB and password changes are strictly forbidden (403)
   const backupRes = await api('GET', '/api/backup/db', undefined, viewerCookie);
   assert.equal(backupRes.status, 403);
 

@@ -23,6 +23,10 @@ async function openRaporInNewTab(studentsList, autoPrint = false) {
     showToast('Tidak ada data santri untuk ditampilkan');
     return;
   }
+  if (isViewerRole() && (autoPrint || studentsList.length > 1)) {
+    guardViewerDownload(autoPrint ? 'Cetak / Download PDF Rapor' : 'Pratinjau Rapor Massal');
+    return;
+  }
   if (state.mode === 'siswa' && (!state.pesantren.raporReleased || studentsList.some(st => st && st.raporLocked))) {
     showToast('Rapor belum dirilis resmi oleh Admin Pesantren.');
     return;
@@ -67,6 +71,10 @@ async function openRaporInNewTab(studentsList, autoPrint = false) {
     });
   } else if (wmType === 'text') {
     printAssets.bakedWatermarkUrl = await bakeTextWatermarkDataUrl(m);
+  }
+  if (studentsList.length > 1 && typeof createPrintBlobUrlIfPossible === 'function') {
+    if (printAssets.bakedLogoUrl) printAssets.bakedLogoUrl = createPrintBlobUrlIfPossible(printAssets.bakedLogoUrl);
+    if (printAssets.bakedWatermarkUrl) printAssets.bakedWatermarkUrl = createPrintBlobUrlIfPossible(printAssets.bakedWatermarkUrl);
   }
 
   const rankMapByKelas = new Map();
@@ -167,7 +175,9 @@ async function openRaporInNewTab(studentsList, autoPrint = false) {
       Pratinjau Cetak Rapor (${studentsList.length} santri) • ${escapeHtml(state.pesantren.nama)}
     </div>
     <div class="flex items-center gap-2">
-      <button onclick="window.print()" class="px-4 py-1.5 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold shadow-sm">Cetak / Simpan PDF</button>
+      ${isViewerRole()
+        ? `<span class="px-3 py-1.5 rounded bg-sky-100 text-sky-900 border border-sky-300 font-bold">Mode Demo Publik — Cetak PDF Nonaktif</span>`
+        : `<button onclick="window.print()" class="px-4 py-1.5 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold shadow-sm">Cetak / Simpan PDF</button>`}
       <button onclick="window.close()" class="px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold">Tutup Tab</button>
     </div>
   </div>
@@ -188,10 +198,13 @@ async function openRaporInNewTab(studentsList, autoPrint = false) {
       });
     }
     window.addEventListener('load', () => {
-      setTimeout(() => {
-        fitRaporToA4();
-        ${autoPrint ? 'setTimeout(() => window.print(), 200);' : ''}
-      }, 250);
+      const fontsReady = (document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve();
+      Promise.race([fontsReady, new Promise(r => setTimeout(r, 1200))]).then(() => {
+        setTimeout(() => {
+          fitRaporToA4();
+          ${autoPrint ? 'setTimeout(() => window.print(), 150);' : ''}
+        }, 120);
+      });
     });
     window.addEventListener('beforeprint', fitRaporToA4);
   <\/script>
@@ -214,6 +227,7 @@ function previewSingleRapor(studentId) {
 }
 
 function printSingleRapor(studentId) {
+  if (guardViewerDownload('Cetak / Download PDF Rapor')) return;
   const st = state.students.find(s => s.id === studentId);
   if (!st) return;
   if (state.mode === 'siswa' && (!state.pesantren.raporReleased || st.raporLocked)) {
@@ -224,11 +238,13 @@ function printSingleRapor(studentId) {
 }
 
 function previewAllRapor() {
+  if (guardViewerDownload('Pratinjau / Cetak Rapor Massal')) return;
   const classStudents = state.students.filter(st => st.kelas === state.selectedRaporKelas);
   openRaporInNewTab(classStudents, false);
 }
 
 function printAllRapor() {
+  if (guardViewerDownload('Pratinjau / Cetak Rapor Massal')) return;
   const classStudents = state.students.filter(st => st.kelas === state.selectedRaporKelas);
   openRaporInNewTab(classStudents, true);
 }
@@ -243,10 +259,6 @@ const RANKING_COLUMNS = [
   { key: 'avg', label: 'Rata-rata', width: '13%', align: 'center' },
   { key: 'rank', label: 'Rank', width: '9%', align: 'center' }
 ];
-
-function switchRaporSubTab(tab) {
-  navigate(tab === 'ranking' ? 'cetak-ranking' : 'rapor-siswa');
-}
 
 function getDefaultRankingSortDir(colKey) {
   return ['avgUmum', 'avgSyari', 'totalWeighted', 'avg'].includes(colKey) ? 'desc' : 'asc';
@@ -501,6 +513,7 @@ function renderRankingSheetHtml(kelasKode, rows, sortKey = 'rank', sortDir = 'as
 }
 
 async function openCetakRankingTab(autoPrint = false) {
+  if (autoPrint && guardViewerDownload('Cetak PDF Ranking')) return;
   const kelasKode = state.selectedRaporKelas;
   if (!kelasKode) {
     showToast('Pilih kelas terlebih dahulu');
@@ -649,104 +662,9 @@ async function openCetakRankingTab(autoPrint = false) {
       print-color-adjust: exact;
     }
     .tabular-nums { font-variant-numeric: tabular-nums; }
-    .arabic-font { font-family: "Amiri", "Noto Naskh Arabic", "Traditional Arabic", "Scheherazade New", serif; }
-
-    /* ============ DESIGN SYSTEM TOKENS & AKSESIBILITAS ============ */
-    :root {
-      --rdp-bg-canvas: #f7f3ea;
-      --rdp-bg-surface: #ffffff;
-      --rdp-bg-subtle: #fbf8f1;
-      --rdp-border: #e7dcc3;
-      --rdp-primary: #0f4c3a;
-      --rdp-primary-hover: #0b3b2e;
-      --rdp-primary-mid: #136048;
-      --rdp-accent: #c9a227;
-      --rdp-accent-dark: #a07d18;
-      --rdp-text: #0f4c3a;
-      --rdp-text-muted: #52635c;
-      --rdp-radius-card: 0.75rem;
-      --rdp-radius-control: 0.5rem;
-    }
+    .arabic-font { font-family: "Amiri", "Traditional Arabic", "Scheherazade New", serif; }
     body {
       font-family: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    }
-    @media screen {
-      button:focus-visible,
-      a:focus-visible,
-      input:focus-visible,
-      select:focus-visible,
-      textarea:focus-visible,
-      [tabindex]:focus-visible {
-        outline: 2px solid var(--rdp-accent);
-        outline-offset: 2px;
-      }
-    }
-    .rdp-card {
-      background: var(--rdp-bg-surface);
-      border: 1px solid var(--rdp-border);
-      border-radius: var(--rdp-radius-card);
-      box-shadow: 0 1px 2px rgba(15, 76, 58, 0.05);
-    }
-    @keyframes rdpShimmer {
-      0% { background-position: 200% 0; }
-      100% { background-position: -200% 0; }
-    }
-    .rdp-skeleton {
-      background: linear-gradient(90deg, #efe7d6 25%, #f9f5eb 50%, #efe7d6 75%);
-      background-size: 200% 100%;
-      animation: rdpShimmer 1.4s ease-in-out infinite;
-    }
-    .rdp-btn-busy {
-      opacity: 0.72 !important;
-      cursor: wait !important;
-    }
-    .rdp-table-sticky thead th {
-      position: sticky;
-      top: 0;
-      z-index: 5;
-      box-shadow: inset 0 -1px 0 var(--rdp-border);
-    }
-    .rdp-table-wrap {
-      overflow-x: auto;
-      overflow-y: auto;
-      max-height: 70vh;
-    }
-    .rdp-input,
-    .rdp-select {
-      border-color: var(--rdp-border);
-      border-radius: var(--rdp-radius-control);
-      background-color: var(--rdp-bg-surface);
-    }
-    .rdp-skip-link {
-      position: fixed;
-      top: -100%;
-      left: 0.75rem;
-      z-index: 100;
-      padding: 0.625rem 1rem;
-      border-radius: 0.5rem;
-      background-color: var(--rdp-primary);
-      color: #f3e3b0;
-      font-size: 0.75rem;
-      font-weight: 700;
-      border: 2px solid var(--rdp-accent);
-      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
-      transition: top 0.15s ease;
-    }
-    .rdp-skip-link:focus {
-      top: 0.75rem;
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .rdp-skeleton {
-        animation: none !important;
-      }
-      #sidebar,
-      #sidebar-collapse-icon,
-      .sidebar-chevron,
-      .rdp-skip-link,
-      button,
-      a {
-        transition-duration: 0.01ms !important;
-      }
     }
     /* Samakan lebar konten layar dengan area cetak A4 (210mm - margin 2 x 15mm = 180mm) agar pengukuran auto 1 halaman akurat */
     @media screen {
@@ -773,7 +691,9 @@ async function openCetakRankingTab(autoPrint = false) {
       </label>
       <span id="ranking-fit-info" class="text-[11px] text-slate-500"></span>
       <button type="button" onclick="resetRankingSort()" class="px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold">Reset Urutan (Rank 1–N)</button>
-      <button type="button" onclick="window.print()" class="px-4 py-1.5 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold shadow-sm">Cetak / Simpan PDF</button>
+      ${isViewerRole()
+        ? `<span class="px-3 py-1.5 rounded bg-sky-100 text-sky-900 border border-sky-300 font-bold">Mode Demo Publik — Cetak PDF Nonaktif</span>`
+        : `<button type="button" onclick="window.print()" class="px-4 py-1.5 rounded bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold shadow-sm">Cetak / Simpan PDF</button>`}
       <button type="button" onclick="window.close()" class="px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold">Tutup Tab</button>
     </div>
   </div>
@@ -1230,10 +1150,10 @@ function renderRaporClassSelectorBar(waliKelas, matchingClasses, showLedgerButto
       </div>
       ${showLedgerButtons ? `
         <div class="flex flex-wrap gap-2 text-xs">
-          <button type="button" onclick="exportLeggerExcel('kelas')" class="px-3 py-2 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold transition">Download Ledger Kelas ini</button>
+          <button type="button" ${isViewerRole() ? 'disabled' : ''} onclick="exportLeggerExcel('kelas')" class="px-3 py-2 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">Download Ledger Kelas ini</button>
           ${!waliKelas ? `
-            <button type="button" onclick="exportLeggerExcel('tingkat')" class="px-3 py-2 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold transition">Download Ledger Tingkat ini</button>
-            <button type="button" onclick="exportLeggerExcel('all')" class="px-3 py-2 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 font-semibold transition">Download Ledger Semua kelas</button>
+            <button type="button" ${isViewerRole() ? 'disabled' : ''} onclick="exportLeggerExcel('tingkat')" class="px-3 py-2 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">Download Ledger Tingkat ini</button>
+            <button type="button" ${isViewerRole() ? 'disabled' : ''} onclick="exportLeggerExcel('all')" class="px-3 py-2 rounded-lg border border-[#136048] bg-white text-[#0f4c3a] hover:bg-emerald-50 font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">Download Ledger Semua kelas</button>
           ` : ''}
         </div>
       ` : ''}
@@ -1288,7 +1208,7 @@ function renderCetakRankingPage() {
           <button type="button" onclick="openCetakRankingTab(false)" ${rankingRows.length === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border-2 border-[#136048] bg-white hover:bg-[#f0f7f4] text-[#0f4c3a] font-bold disabled:opacity-40 transition">
             Pratinjau Tab Baru
           </button>
-          <button type="button" onclick="openCetakRankingTab(true)" ${rankingRows.length === 0 ? 'disabled' : ''} class="px-4 py-1.5 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm disabled:opacity-40 transition">
+          <button type="button" onclick="openCetakRankingTab(true)" ${rankingRows.length === 0 || isViewerRole() ? 'disabled' : ''} class="px-4 py-1.5 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed transition">
             Cetak Ranking (PDF)
           </button>
         </div>
@@ -1331,6 +1251,7 @@ function renderRaporLokal() {
     ? state.students.filter(st => st.kelas === state.selectedRaporKelas)
     : [];
   const classRankMap = state.selectedRaporKelas ? getClassRankMap(state.selectedRaporKelas) : null;
+  const isViewer = isViewerRole();
 
   return `
     ${renderPageHeader('Cetak Rapor Lokal (PDF)', 'Pratinjau dan cetak rapor Bahasa Arab (صحيفة الدرجات) per santri maupun seluruh kelas.')}
@@ -1344,10 +1265,10 @@ function renderRaporLokal() {
             <div class="text-xs text-slate-500 mt-0.5">Pratinjau &amp; cetak rapor dibuka di tab baru agar halaman tetap ringan dan cepat.</div>
           </div>
           <div class="flex flex-wrap items-center gap-2 text-xs">
-            <button type="button" onclick="previewAllRapor()" ${classStudents.length === 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-[#136048] bg-white hover:bg-emerald-50 text-[#0f4c3a] font-semibold disabled:opacity-40">
+            <button type="button" onclick="previewAllRapor()" ${classStudents.length === 0 || isViewer ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg border border-[#136048] bg-white hover:bg-emerald-50 text-[#0f4c3a] font-semibold disabled:opacity-40 disabled:cursor-not-allowed">
               Pratinjau Semua Siswa (${classStudents.length})
             </button>
-            <button type="button" onclick="printAllRapor()" ${classStudents.length === 0 ? 'disabled' : ''} class="px-4 py-1.5 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold flex items-center gap-1.5 disabled:opacity-40">
+            <button type="button" onclick="printAllRapor()" ${classStudents.length === 0 || isViewer ? 'disabled' : ''} class="px-4 py-1.5 rounded-lg bg-[#0f4c3a] hover:bg-[#0b3b2e] text-[#f3e3b0] border-b-2 border-[#c9a227] font-bold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed">
               Cetak Semua Siswa (${classStudents.length})
             </button>
           </div>
@@ -1385,7 +1306,7 @@ function renderRaporLokal() {
                     <td class="px-3 py-2 text-center font-bold text-emerald-700">${hasAnyScore ? '#' + rank : '–'}</td>
                     <td class="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
                       <button type="button" onclick="previewSingleRapor(${st.id})" class="px-2.5 py-1 rounded-lg border border-[#136048] bg-white hover:bg-emerald-50 text-[#0f4c3a] font-semibold">Pratinjau (Tab Baru)</button>
-                      <button type="button" onclick="printSingleRapor(${st.id})" class="px-2.5 py-1 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold">Cetak Rapor</button>
+                      <button type="button" ${isViewer ? 'disabled' : ''} onclick="printSingleRapor(${st.id})" class="px-2.5 py-1 rounded-lg bg-[#136048] hover:bg-[#0b3b2e] text-white font-semibold disabled:opacity-40 disabled:cursor-not-allowed">Cetak Rapor</button>
                     </td>
                   </tr>
                 `;

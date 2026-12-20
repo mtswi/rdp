@@ -20,7 +20,8 @@ const {
   buildDefaultPredikatConfig,
   parseAndValidatePredikatConfig,
   isDefaultImportPassword,
-  buildBackupFilename
+  buildBackupFilename,
+  sanitizeStateForViewer
 } = validation;
 
 async function logActivity(db, userLike, activityText) {
@@ -32,6 +33,9 @@ async function logActivity(db, userLike, activityText) {
     await db.prepare('INSERT INTO activities (user, level, activity, time) VALUES (?, ?, ?, ?)')
       .bind(actor, level, cleanActivity, formatWibTimestamp())
       .run();
+    if (Math.random() < 0.05) {
+      await db.prepare('DELETE FROM activities WHERE id <= (SELECT id FROM activities ORDER BY id DESC LIMIT 1 OFFSET 500)').run();
+    }
   } catch (_) { /* fail-safe: jangan gagalkan request utama */ }
 }
 
@@ -52,19 +56,72 @@ const LOGIN_ACCT_MAX_FAILS = 10;
 const PW_CHANGE_MAX_FAILS = 10;
 const LOGIN_MAP_CAP = 4000;
 
-function hashPassword(password) {
-  const salt = randomBytes(16).toString('hex');
-  const derived = scryptSync(String(password), salt, 64).toString('hex');
-  return `${salt}:${derived}`;
+const PBKDF2_ITERATIONS = 50000;
+const PBKDF2_KEYLEN_BITS = 256;
+
+function bytesToHex(bytes) {
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
 }
 
-const DUMMY_PASSWORD_HASH = '0123456789abcdef0123456789abcdef:d3dc5eeb9e895ff7ca3282b2dc77eb56637757bf098ca429f2ef6f2e05d8247cfb3032628b557a0a39a692774c1ff83203a498ebdaa802ea33828ca43b58a4f7';
-// Hash scrypt valid terkomputasi awal untuk password bawaan agar upload massal <5ms CPU (batas 10ms Cloudflare Workers Free)
-const DEFAULT_SISWA_PASSWORD_HASH = '27229eca1b7c92a400c4f02a032f6658:41dc3fce3adf43a591b71d236d4c451ff8cfd7be996ef0fae2c7eaba1ae48561bb9338f8ec6cbe6c36112c91b00276b4c1fb951fcfbbb0751a0886056dc0376f';
-const DEFAULT_GURU_PASSWORD_HASH = '7a476ba1fc54889110253bd08913937a:9c2ffc13e2ed125c3e8155fed9355fe96a854aae6ec6983bbf9256155409091d7f943aeee4da13fb6cb5ab4d100c2fc85b19267449794c0bb817e45554ec3c31';
+function isLegacyPasswordHash(storedHash) {
+  return typeof storedHash === 'string' && storedHash.length > 0 && !storedHash.startsWith('pbkdf2$sha256$');
+}
 
-function verifyPassword(password, storedHash) {
-  if (!storedHash || typeof storedHash !== 'string' || !storedHash.includes(':')) return false;
+function parsePbkdf2Hash(storedHash) {
+  if (!storedHash || typeof storedHash !== 'string' || !storedHash.startsWith('pbkdf2$sha256$')) return null;
+  const parts = storedHash.split('$');
+  if (parts.length !== 5) return null;
+  const iter = Number(parts[2]);
+  const saltHex = parts[3];
+  const keyHex = parts[4];
+  if (!Number.isInteger(iter) || iter < 1000 || iter > 200000) return null;
+  const saltBytes = hexToBytes(saltHex);
+  const keyBytes = hexToBytes(keyHex);
+  if (!saltBytes || saltBytes.length < 8 || !keyBytes || keyBytes.length !== 32) return null;
+  return { iter, saltBytes, keyBytes };
+}
+
+function constantTimeEqualBytes(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  if (typeof timingSafeEqual === 'function') return timingSafeEqual(a, b);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= (a[i] ^ b[i]);
+  return diff === 0;
+}
+
+const pwEncoder = new TextEncoder();
+
+async function hashPasswordAsync(password) {
+  const saltBytes = new Uint8Array(16);
+  crypto.getRandomValues(saltBytes);
+  const baseKey = await crypto.subtle.importKey('raw', pwEncoder.encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+  const derivedBits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: saltBytes, iterations: PBKDF2_ITERATIONS },
+    baseKey,
+    PBKDF2_KEYLEN_BITS
+  );
+  return `pbkdf2$sha256$${PBKDF2_ITERATIONS}$${bytesToHex(saltBytes)}$${bytesToHex(new Uint8Array(derivedBits))}`;
+}
+
+const DUMMY_PASSWORD_HASH = 'pbkdf2$sha256$50000$0123456789abcdef0123456789abcdef$dd343daf18e5f445211a350d8d6e3d59115175870a620ea18e833f6ceaff43d7';
+
+async function verifyPasswordAsync(password, storedHash) {
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  const pbk = parsePbkdf2Hash(storedHash);
+  if (pbk) {
+    const baseKey = await crypto.subtle.importKey('raw', pwEncoder.encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+    const derivedBits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt: pbk.saltBytes, iterations: pbk.iter },
+      baseKey,
+      pbk.keyBytes.length * 8
+    );
+    return constantTimeEqualBytes(new Uint8Array(derivedBits), pbk.keyBytes);
+  }
+  if (!storedHash.includes(':')) return false;
   const [salt, keyHex] = storedHash.split(':');
   if (!salt || !keyHex || keyHex.length !== 128) return false;
   const keyBuf = hexToBytes(keyHex);
@@ -225,8 +282,13 @@ function parseCookies(request) {
 }
 
 async function getSessionUser(request, env) {
+  if (request._rdpUserResolved) return request._rdpCachedUser;
   const token = parseCookies(request).rdp_session;
-  if (!token) return null;
+  if (!token) {
+    request._rdpUserResolved = true;
+    request._rdpCachedUser = null;
+    return null;
+  }
   const row = await env.DB.prepare(`
     SELECT u.id, u.username, u.role, u.displayName, u.teacherId, u.studentId,
            s.createdAt AS sessionCreatedAt, t.active AS teacherActive
@@ -235,17 +297,28 @@ async function getSessionUser(request, env) {
     LEFT JOIN teachers t ON t.id = u.teacherId
     WHERE s.token = ?
   `).bind(token).first();
-  if (!row) return null;
+  if (!row) {
+    request._rdpClearDeadCookie = true;
+    request._rdpUserResolved = true;
+    request._rdpCachedUser = null;
+    return null;
+  }
   const createdMs = Date.parse(row.sessionCreatedAt || '');
   if (!createdMs || Date.now() - createdMs > SESSION_TTL_MS) {
     await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
+    request._rdpClearDeadCookie = true;
+    request._rdpUserResolved = true;
+    request._rdpCachedUser = null;
     return null;
   }
   if (row.role === 'guru' && row.teacherId && (row.teacherActive === null || Number(row.teacherActive) === 0)) {
     await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
+    request._rdpClearDeadCookie = true;
+    request._rdpUserResolved = true;
+    request._rdpCachedUser = null;
     return null;
   }
-  return {
+  const user = {
     id: row.id,
     username: row.username,
     role: row.role,
@@ -253,6 +326,9 @@ async function getSessionUser(request, env) {
     teacherId: row.teacherId,
     studentId: row.studentId
   };
+  request._rdpUserResolved = true;
+  request._rdpCachedUser = user;
+  return user;
 }
 
 async function requireRole(request, env, allowedRoles) {
@@ -269,7 +345,7 @@ async function requireRole(request, env, allowedRoles) {
   return { user };
 }
 
-async function readJsonBody(request, maxBytes = 15 * 1024 * 1024) {
+async function readJsonBody(request, maxBytes = 512 * 1024) {
   const cl = Number(request.headers.get('content-length') || 0);
   if (cl > maxBytes) {
     throw new Error('Payload too large');
@@ -312,9 +388,8 @@ async function getActivePeriod(db) {
   };
 }
 
-async function getFullState(db, opts = {}) {
-  const omitMedia = Boolean(opts && opts.omitMedia);
-  const profileSql = omitMedia
+function getProfileSql(omitMedia) {
+  return omitMedia
     ? `SELECT id, nama, namaArab, nspp, npsn, alamat, kotaArab, tanggalArab,
               kepala, kepalaArab, tahun, semester, semesterArab, kurikulum,
               kkmDefault, tanggalIso, watermarkType, watermarkText,
@@ -325,26 +400,83 @@ async function getFullState(db, opts = {}) {
                length(COALESCE(watermarkDataUrl, '')) || ':' || substr(COALESCE(watermarkDataUrl, ''), 1, 24)) AS mediaStamp
        FROM pesantren_profile WHERE id = 1`
     : 'SELECT * FROM pesantren_profile WHERE id = 1';
-  const p = (await db.prepare(profileSql).first()) || {};
-  const logoStr = !omitMedia ? (p.logoDataUrl || '') : '';
-  const wmStr = !omitMedia ? (p.watermarkDataUrl || '') : '';
+}
+
+function buildPesantrenPayload(p, omitMedia) {
+  const safeP = p || {};
+  const logoStr = !omitMedia ? (safeP.logoDataUrl || '') : '';
+  const wmStr = !omitMedia ? (safeP.watermarkDataUrl || '') : '';
   const mediaStamp = omitMedia
-    ? (p.mediaStamp || '0::0:')
+    ? (safeP.mediaStamp || '0::0:')
     : `${logoStr.length}:${logoStr.slice(0, 24)}:${wmStr.length}:${wmStr.slice(0, 24)}`;
-  const activeTahun = p.tahun || '2026/2027';
-  const activeSemester = p.semester || 'Ganjil';
-  const activeKkm = (p.kkmDefault !== undefined && p.kkmDefault !== null) ? Number(p.kkmDefault) : 75;
-  const parsedPred = parseAndValidatePredikatConfig(p.predikatConfig, activeKkm);
+  const activeTahun = safeP.tahun || '2026/2027';
+  const activeSemester = safeP.semester || 'Ganjil';
+  const activeKkm = (safeP.kkmDefault !== undefined && safeP.kkmDefault !== null) ? Number(safeP.kkmDefault) : 75;
+  const parsedPred = parseAndValidatePredikatConfig(safeP.predikatConfig, activeKkm);
   const effectivePredikatConfig = (parsedPred.ok && parsedPred.value)
     ? parsedPred.value
     : buildDefaultPredikatConfig(activeKkm);
+  return {
+    activeTahun,
+    activeSemester,
+    activeKkm,
+    pesantren: {
+      nama: safeP.nama || '',
+      namaArab: safeP.namaArab || '',
+      nspp: safeP.nspp || '',
+      npsn: safeP.npsn || '',
+      alamat: safeP.alamat || '',
+      kotaArab: safeP.kotaArab || '',
+      tanggalArab: safeP.tanggalArab || '',
+      kepala: safeP.kepala || '',
+      kepalaArab: safeP.kepalaArab || '',
+      tahun: activeTahun,
+      semester: activeSemester,
+      semesterArab: safeP.semesterArab || (activeSemester === 'Genap' ? 'الثاني' : 'الأول'),
+      kurikulum: safeP.kurikulum || '',
+      ...(omitMedia ? {} : { logoDataUrl: safeP.logoDataUrl || null }),
+      tanggalIso: safeP.tanggalIso || '2025-12-20',
+      watermarkType: safeP.watermarkType || 'logo',
+      watermarkText: safeP.watermarkText || '',
+      ...(omitMedia ? {} : { watermarkDataUrl: safeP.watermarkDataUrl || null }),
+      watermarkOpacity: safeP.watermarkOpacity ?? 0.08,
+      watermarkColor: safeP.watermarkColor || 'color',
+      watermarkSize: Number(safeP.watermarkSize || 300),
+      watermarkFontSize: Number(safeP.watermarkFontSize || 24),
+      nomorSkKejuaraan: safeP.nomorSkKejuaraan || '001/SK-KEJ/PP-WI/XII/2025',
+      predikatConfig: effectivePredikatConfig,
+      adminWhatsapp: safeP.adminWhatsapp || '',
+      raporReleased: Boolean(Number(safeP.raporReleased)),
+      raporReleaseNote: safeP.raporReleaseNote || '',
+      mediaStamp,
+      mediaOmitted: omitMedia
+    },
+    bobot: { harian: 60, pas: 40, kkm: activeKkm }
+  };
+}
 
-  const [clsRes, subRes, tRes, asgRes, apRes, stRes, attRes, scRes, actRes] = await db.batch([
-    db.prepare('SELECT * FROM classes WHERE tahun = ? ORDER BY id ASC').bind(activeTahun),
+function normalizeSubjects(rows) {
+  const subjects = rows || [];
+  for (const s of subjects) {
+    s.sortOrder = (s.sortOrder !== undefined && s.sortOrder !== null) ? Number(s.sortOrder) : Number(s.id);
+    s.active = s.active === undefined || s.active === null ? true : Boolean(s.active);
+    s.kkmOverride = (s.kkmOverride !== undefined && s.kkmOverride !== null && s.kkmOverride !== '') ? Number(s.kkmOverride) : null;
+  }
+  return subjects;
+}
+
+async function getFullState(db, opts = {}) {
+  const omitMedia = Boolean(opts && opts.omitMedia);
+  const tahunSub = "(SELECT COALESCE(tahun, '2026/2027') FROM pesantren_profile WHERE id = 1)";
+  const semSub = "(SELECT COALESCE(semester, 'Ganjil') FROM pesantren_profile WHERE id = 1)";
+
+  const [profRes, clsRes, subRes, tRes, asgRes, apRes, stRes, attRes, scRes, actRes] = await db.batch([
+    db.prepare(getProfileSql(omitMedia)),
+    db.prepare(`SELECT * FROM classes WHERE tahun = ${tahunSub} ORDER BY id ASC`),
     db.prepare('SELECT * FROM subjects ORDER BY COALESCE(sortOrder, id) ASC, id ASC'),
     db.prepare('SELECT * FROM teachers'),
-    db.prepare('SELECT * FROM assignments WHERE tahun = ? ORDER BY id ASC').bind(activeTahun),
-    db.prepare('SELECT assignmentId, sent FROM assignment_periods WHERE tahun = ? AND semester = ?').bind(activeTahun, activeSemester),
+    db.prepare(`SELECT * FROM assignments WHERE tahun = ${tahunSub} ORDER BY id ASC`),
+    db.prepare(`SELECT assignmentId, sent FROM assignment_periods WHERE tahun = ${tahunSub} AND semester = ${semSub}`),
     db.prepare(`
       SELECT s.*, e.kelas AS enrKelas,
              COALESCE(e.status, 'aktif') AS enrStatus,
@@ -352,21 +484,17 @@ async function getFullState(db, opts = {}) {
              COALESCE(e.mutasiTanggal, '') AS mutasiTanggal
       FROM student_enrollments e
       JOIN students s ON s.id = e.studentId
-      WHERE e.tahun = ? AND e.semester = ?
+      WHERE e.tahun = ${tahunSub} AND e.semester = ${semSub}
       ORDER BY s.id ASC
-    `).bind(activeTahun, activeSemester),
-    db.prepare('SELECT studentId, sakit, izin, alpa FROM student_attendance WHERE tahun = ? AND semester = ?').bind(activeTahun, activeSemester),
-    db.prepare('SELECT studentId, subjectId, score FROM scores WHERE tahun = ? AND semester = ?').bind(activeTahun, activeSemester),
+    `),
+    db.prepare(`SELECT studentId, sakit, izin, alpa FROM student_attendance WHERE tahun = ${tahunSub} AND semester = ${semSub}`),
+    db.prepare(`SELECT studentId, subjectId, score FROM scores WHERE tahun = ${tahunSub} AND semester = ${semSub}`),
     db.prepare('SELECT user, level, activity, time FROM activities ORDER BY id DESC LIMIT 50')
   ]);
 
+  const { pesantren, bobot } = buildPesantrenPayload(profRes?.results?.[0], omitMedia);
   const classes = clsRes.results || [];
-  const subjects = subRes.results || [];
-  for (const s of subjects) {
-    s.sortOrder = (s.sortOrder !== undefined && s.sortOrder !== null) ? Number(s.sortOrder) : Number(s.id);
-    s.active = s.active === undefined || s.active === null ? true : Boolean(s.active);
-    s.kkmOverride = (s.kkmOverride !== undefined && s.kkmOverride !== null && s.kkmOverride !== '') ? Number(s.kkmOverride) : null;
-  }
+  const subjects = normalizeSubjects(subRes.results);
   const waliByTeacherId = new Map();
   for (const c of classes) {
     if (c.waliId) waliByTeacherId.set(c.waliId, c.kode);
@@ -438,38 +566,8 @@ async function getFullState(db, opts = {}) {
   }
 
   return {
-    pesantren: {
-      nama: p.nama || '',
-      namaArab: p.namaArab || '',
-      nspp: p.nspp || '',
-      npsn: p.npsn || '',
-      alamat: p.alamat || '',
-      kotaArab: p.kotaArab || '',
-      tanggalArab: p.tanggalArab || '',
-      kepala: p.kepala || '',
-      kepalaArab: p.kepalaArab || '',
-      tahun: activeTahun,
-      semester: activeSemester,
-      semesterArab: p.semesterArab || (activeSemester === 'Genap' ? 'الثاني' : 'الأول'),
-      kurikulum: p.kurikulum || '',
-      ...(omitMedia ? {} : { logoDataUrl: p.logoDataUrl || null }),
-      tanggalIso: p.tanggalIso || '2025-12-20',
-      watermarkType: p.watermarkType || 'logo',
-      watermarkText: p.watermarkText || '',
-      ...(omitMedia ? {} : { watermarkDataUrl: p.watermarkDataUrl || null }),
-      watermarkOpacity: p.watermarkOpacity ?? 0.08,
-      watermarkColor: p.watermarkColor || 'color',
-      watermarkSize: Number(p.watermarkSize || 300),
-      watermarkFontSize: Number(p.watermarkFontSize || 24),
-      nomorSkKejuaraan: p.nomorSkKejuaraan || '001/SK-KEJ/PP-WI/XII/2025',
-      predikatConfig: effectivePredikatConfig,
-      adminWhatsapp: p.adminWhatsapp || '',
-      raporReleased: Boolean(Number(p.raporReleased)),
-      raporReleaseNote: p.raporReleaseNote || '',
-      mediaStamp,
-      mediaOmitted: omitMedia
-    },
-    bobot: { harian: 60, pas: 40, kkm: activeKkm },
+    pesantren,
+    bobot,
     classes,
     subjects,
     teachers,
@@ -549,110 +647,120 @@ function serveStaticAsset(assetResp, contentType, cacheControl) {
 
 async function buildScopedStateForUser(env, user, opts = {}) {
   const omitMedia = Boolean(opts && opts.omitMedia);
-  const full = await getFullState(env.DB, { omitMedia });
+  if (user.role === 'admin') {
+    return await getFullState(env.DB, { omitMedia });
+  }
+  if (user.role === 'viewer') {
+    return sanitizeStateForViewer(await getFullState(env.DB, { omitMedia }));
+  }
+
   if (user.role === 'siswa') {
     const hasStudentId = user.studentId !== null && user.studentId !== undefined && user.studentId !== '' && Number.isFinite(Number(user.studentId));
     const sidNum = hasStudentId ? Number(user.studentId) : null;
-    let myStudent = sidNum ? full.students.find(s => s.id === sidNum) : null;
-    let targetTahun = full.pesantren.tahun;
-    let targetSemester = full.pesantren.semester;
-    let classPool = [];
-    let targetSubjects = full.subjects;
-    let targetAssignments = full.assignments;
-    let myClass = null;
-    let archiveNotice = null;
+    const tahunSub = "(SELECT COALESCE(tahun, '2026/2027') FROM pesantren_profile WHERE id = 1)";
+    const semSub = "(SELECT COALESCE(semester, 'Ganjil') FROM pesantren_profile WHERE id = 1)";
 
-    if (myStudent) {
-      classPool = full.students.filter(s => s.kelas === myStudent.kelas);
-      myClass = full.classes.find(c => c.kode === myStudent.kelas) || null;
-    } else if (sidNum) {
-      const [curEnr, archEnr] = await env.DB.batch([
+    const initStmts = [env.DB.prepare(getProfileSql(omitMedia))];
+    if (sidNum) {
+      initStmts.push(
         env.DB.prepare(`
-          SELECT kelas, COALESCE(status, 'aktif') AS status, COALESCE(mutasiCatatan, '') AS mutasiCatatan, COALESCE(mutasiTanggal, '') AS mutasiTanggal
-          FROM student_enrollments WHERE studentId = ? AND tahun = ? AND semester = ?
-        `).bind(sidNum, full.pesantren.tahun, full.pesantren.semester),
+          SELECT s.*, e.kelas AS enrKelas,
+                 COALESCE(e.status, 'aktif') AS enrStatus,
+                 COALESCE(e.mutasiCatatan, '') AS mutasiCatatan,
+                 COALESCE(e.mutasiTanggal, '') AS mutasiTanggal
+          FROM student_enrollments e
+          JOIN students s ON s.id = e.studentId
+          WHERE e.studentId = ? AND e.tahun = ${tahunSub} AND e.semester = ${semSub}
+          LIMIT 1
+        `).bind(sidNum),
         env.DB.prepare(`
           SELECT tahun, semester, kelas
           FROM student_enrollments
-          WHERE studentId = ? AND COALESCE(status, 'aktif') = 'aktif'
+          WHERE studentId = ? AND status = 'aktif'
           ORDER BY tahun DESC, CASE WHEN semester = 'Genap' THEN 2 ELSE 1 END DESC
           LIMIT 1
         `).bind(sidNum)
-      ]);
-      const curRow = curEnr?.results?.[0] || null;
-      const archRow = archEnr?.results?.[0] || null;
-      if (archRow) {
-        targetTahun = archRow.tahun;
-        targetSemester = archRow.semester;
-        const [archStRes, archScRes, archAttRes, archClsRes, archAsgRes] = await env.DB.batch([
-          env.DB.prepare(`
-            SELECT s.*, e.kelas AS enrKelas
-            FROM student_enrollments e
-            JOIN students s ON s.id = e.studentId
-            WHERE e.tahun = ? AND e.semester = ? AND e.kelas = ? AND COALESCE(e.status, 'aktif') = 'aktif'
-            ORDER BY s.id ASC
-          `).bind(targetTahun, targetSemester, archRow.kelas),
-          env.DB.prepare(`
-            SELECT sc.studentId, sc.subjectId, sc.score
-            FROM scores sc
-            JOIN student_enrollments e ON e.studentId = sc.studentId AND e.tahun = sc.tahun AND e.semester = sc.semester
-            WHERE sc.tahun = ? AND sc.semester = ? AND e.kelas = ? AND COALESCE(e.status, 'aktif') = 'aktif'
-          `).bind(targetTahun, targetSemester, archRow.kelas),
-          env.DB.prepare('SELECT sakit, izin, alpa FROM student_attendance WHERE studentId = ? AND tahun = ? AND semester = ?')
-            .bind(sidNum, targetTahun, targetSemester),
-          env.DB.prepare('SELECT * FROM classes WHERE tahun = ? AND kode = ? LIMIT 1').bind(targetTahun, archRow.kelas),
-          env.DB.prepare('SELECT * FROM assignments WHERE tahun = ? AND kode = ?').bind(targetTahun, archRow.kelas)
-        ]);
-        const archScoreMap = new Map();
-        for (const row of (archScRes?.results || [])) {
-          if (!archScoreMap.has(row.studentId)) archScoreMap.set(row.studentId, {});
-          archScoreMap.get(row.studentId)[row.subjectId] = row.score;
-        }
-        const archAtt = archAttRes?.results?.[0] || null;
-        classPool = (archStRes?.results || []).map(st => {
-          const enrKelas = st.enrKelas;
-          delete st.enrKelas;
-          st.kelas = enrKelas;
-          st.sakit = (st.id === sidNum && archAtt) ? (archAtt.sakit ?? 0) : 0;
-          st.izin = (st.id === sidNum && archAtt) ? (archAtt.izin ?? 0) : 0;
-          st.alpa = (st.id === sidNum && archAtt) ? (archAtt.alpa ?? 0) : 0;
-          st.scores = archScoreMap.get(st.id) || {};
-          return st;
-        });
-        myStudent = classPool.find(s => s.id === sidNum) || null;
-        myClass = archClsRes?.results?.[0] || null;
-        targetAssignments = archAsgRes?.results || [];
-        archiveNotice = {
-          status: (curRow && curRow.status) || 'mutasi_keluar',
-          tahun: full.pesantren.tahun,
-          semester: full.pesantren.semester,
-          archivedTahun: targetTahun,
-          archivedSemester: targetSemester,
-          archivedKelas: archRow.kelas,
-          mutasiTanggal: (curRow && curRow.mutasiTanggal) || '',
-          mutasiCatatan: (curRow && curRow.mutasiCatatan) || ''
-        };
-      }
+      );
+    }
+    const initRes = await env.DB.batch(initStmts);
+    const { pesantren, bobot, activeTahun, activeSemester } = buildPesantrenPayload(initRes[0]?.results?.[0], omitMedia);
+    const curRow = sidNum ? (initRes[1]?.results?.[0] || null) : null;
+    const archRow = sidNum ? (initRes[2]?.results?.[0] || null) : null;
+
+    let myStudent = null;
+    let targetTahun = activeTahun;
+    let targetSemester = activeSemester;
+    let targetKelas = null;
+    let archiveNotice = null;
+
+    if (curRow && curRow.enrStatus === 'aktif') {
+      targetKelas = curRow.enrKelas;
+      myStudent = { ...curRow, kelas: curRow.enrKelas, status: 'aktif' };
+      delete myStudent.enrKelas;
+      delete myStudent.enrStatus;
+      delete myStudent.mutasiCatatan;
+      delete myStudent.mutasiTanggal;
+    } else if (archRow) {
+      targetTahun = archRow.tahun;
+      targetSemester = archRow.semester;
+      targetKelas = archRow.kelas;
+      archiveNotice = {
+        status: (curRow && curRow.enrStatus) || 'mutasi_keluar',
+        tahun: activeTahun,
+        semester: activeSemester,
+        archivedTahun: targetTahun,
+        archivedSemester: targetSemester,
+        archivedKelas: targetKelas,
+        mutasiTanggal: (curRow && curRow.mutasiTanggal) || '',
+        mutasiCatatan: (curRow && curRow.mutasiCatatan) || ''
+      };
     }
 
-    if (!full.pesantren.raporReleased) {
-      const lockedStudents = myStudent
+    if (!pesantren.raporReleased) {
+      let myClass = null;
+      let myWali = null;
+      let lockedStudent = myStudent;
+      if (targetKelas) {
+        const lockStmts = [
+          env.DB.prepare('SELECT * FROM classes WHERE tahun = ? AND kode = ? LIMIT 1').bind(targetTahun, targetKelas)
+        ];
+        if (!lockedStudent && sidNum) {
+          lockStmts.push(env.DB.prepare('SELECT * FROM students WHERE id = ? LIMIT 1').bind(sidNum));
+        }
+        const lockRes = await env.DB.batch(lockStmts);
+        myClass = lockRes[0]?.results?.[0] || null;
+        if (!lockedStudent && lockRes[1]?.results?.[0]) {
+          lockedStudent = { ...lockRes[1].results[0], kelas: targetKelas };
+        }
+        if (myClass && myClass.waliId) {
+          const wRow = await env.DB.prepare('SELECT id, nama, namaArab, active FROM teachers WHERE id = ? LIMIT 1').bind(myClass.waliId).first();
+          if (wRow) {
+            myWali = {
+              id: wRow.id,
+              nama: wRow.nama,
+              namaArab: wRow.namaArab,
+              waliKelas: myClass.kode,
+              active: wRow.active === undefined || wRow.active === null ? true : Boolean(wRow.active)
+            };
+          }
+        }
+      }
+      const lockedStudents = lockedStudent
         ? [{
-            id: myStudent.id,
-            nama: myStudent.nama || '',
-            namaArab: myStudent.namaArab || '',
-            nis: myStudent.nis || '',
-            nisn: myStudent.nisn || '',
-            nik: myStudent.nik || '',
-            kelas: myStudent.kelas || '',
-            jk: myStudent.jk || '',
-            alamat: myStudent.alamat || '',
-            telp: myStudent.telp || '',
-            ayah: myStudent.ayah || '',
-            ibu: myStudent.ibu || '',
-            wali: myStudent.wali || '',
-            tempatLahir: myStudent.tempatLahir || '',
-            tglLahir: myStudent.tglLahir || '',
+            id: lockedStudent.id,
+            nama: lockedStudent.nama || '',
+            nis: lockedStudent.nis || '',
+            nisn: lockedStudent.nisn || '',
+            nik: lockedStudent.nik || '',
+            kelas: lockedStudent.kelas || targetKelas || '',
+            jk: lockedStudent.jk || '',
+            alamat: lockedStudent.alamat || '',
+            telp: lockedStudent.telp || '',
+            ayah: lockedStudent.ayah || '',
+            ibu: lockedStudent.ibu || '',
+            wali: lockedStudent.wali || '',
+            tempatLahir: lockedStudent.tempatLahir || '',
+            tglLahir: lockedStudent.tglLahir || '',
             scores: {},
             sakit: 0,
             izin: 0,
@@ -661,19 +769,79 @@ async function buildScopedStateForUser(env, user, opts = {}) {
             ...(archiveNotice ? { archiveNotice } : {})
           }]
         : [];
-      const myWali = (myClass && myClass.waliId) ? full.teachers.find(t => t.id === myClass.waliId) : null;
       return {
-        pesantren: full.pesantren,
-        bobot: full.bobot,
+        pesantren,
+        bobot,
         classes: myClass ? [myClass] : [],
         subjects: [],
-        teachers: myWali ? [{ id: myWali.id, nama: myWali.nama, namaArab: myWali.namaArab, waliKelas: myWali.waliKelas, active: myWali.active }] : [],
+        teachers: myWali ? [myWali] : [],
         assignments: [],
         students: lockedStudents,
         mutatedStudents: [],
         activities: []
       };
     }
+
+    if (!targetKelas || !sidNum) {
+      return {
+        pesantren,
+        bobot,
+        classes: [],
+        subjects: [],
+        teachers: [],
+        assignments: [],
+        students: [],
+        mutatedStudents: [],
+        activities: []
+      };
+    }
+
+    const [stRes, scRes, attRes, clsRes, asgRes, subRes] = await env.DB.batch([
+      env.DB.prepare(`
+        SELECT s.*, e.kelas AS enrKelas
+        FROM student_enrollments e
+        JOIN students s ON s.id = e.studentId
+        WHERE e.tahun = ? AND e.semester = ? AND e.kelas = ? AND e.status = 'aktif'
+        ORDER BY s.id ASC
+      `).bind(targetTahun, targetSemester, targetKelas),
+      env.DB.prepare(`
+        SELECT sc.studentId, sc.subjectId, sc.score
+        FROM student_enrollments e
+        CROSS JOIN scores sc ON sc.studentId = e.studentId AND sc.tahun = e.tahun AND sc.semester = e.semester
+        WHERE e.tahun = ? AND e.semester = ? AND e.kelas = ? AND e.status = 'aktif'
+      `).bind(targetTahun, targetSemester, targetKelas),
+      env.DB.prepare('SELECT sakit, izin, alpa FROM student_attendance WHERE studentId = ? AND tahun = ? AND semester = ?')
+        .bind(sidNum, targetTahun, targetSemester),
+      env.DB.prepare('SELECT * FROM classes WHERE tahun = ? AND kode = ? LIMIT 1').bind(targetTahun, targetKelas),
+      env.DB.prepare('SELECT * FROM assignments WHERE tahun = ? AND kode = ?').bind(targetTahun, targetKelas),
+      env.DB.prepare('SELECT * FROM subjects ORDER BY COALESCE(sortOrder, id) ASC, id ASC')
+    ]);
+
+    const scoreMap = new Map();
+    for (const row of (scRes?.results || [])) {
+      let sm = scoreMap.get(row.studentId);
+      if (!sm) {
+        sm = {};
+        scoreMap.set(row.studentId, sm);
+      }
+      sm[row.subjectId] = row.score;
+    }
+    const myAtt = attRes?.results?.[0] || null;
+    const classPool = (stRes?.results || []).map(st => {
+      const enrKelas = st.enrKelas;
+      delete st.enrKelas;
+      st.kelas = enrKelas;
+      st.status = 'aktif';
+      st.sakit = (st.id === sidNum && myAtt) ? (myAtt.sakit ?? 0) : 0;
+      st.izin = (st.id === sidNum && myAtt) ? (myAtt.izin ?? 0) : 0;
+      st.alpa = (st.id === sidNum && myAtt) ? (myAtt.alpa ?? 0) : 0;
+      st.scores = scoreMap.get(st.id) || {};
+      return st;
+    });
+    myStudent = classPool.find(s => s.id === sidNum) || null;
+    const myClass = clsRes?.results?.[0] || null;
+    const targetAssignments = asgRes?.results || [];
+    const targetSubjects = normalizeSubjects(subRes?.results);
 
     const usedSubIds = new Set();
     for (const st of classPool) {
@@ -737,31 +905,125 @@ async function buildScopedStateForUser(env, user, opts = {}) {
         ...(archiveNotice ? { archiveNotice } : {})
       }];
     }
-    const myWali = (myClass && myClass.waliId) ? full.teachers.find(t => t.id === myClass.waliId) : null;
+    let myWali = null;
+    if (myClass && myClass.waliId) {
+      const wRow = await env.DB.prepare('SELECT id, nama, namaArab, active FROM teachers WHERE id = ? LIMIT 1').bind(myClass.waliId).first();
+      if (wRow) {
+        myWali = {
+          id: wRow.id,
+          nama: wRow.nama,
+          namaArab: wRow.namaArab,
+          waliKelas: myClass.kode,
+          active: wRow.active === undefined || wRow.active === null ? true : Boolean(wRow.active)
+        };
+      }
+    }
     return {
-      pesantren: full.pesantren,
-      bobot: full.bobot,
+      pesantren,
+      bobot,
       classes: myClass ? [myClass] : [],
       subjects: effectiveSubjects,
-      teachers: myWali ? [{ id: myWali.id, nama: myWali.nama, namaArab: myWali.namaArab, waliKelas: myWali.waliKelas, active: myWali.active }] : [],
+      teachers: myWali ? [myWali] : [],
       assignments: [],
       students: scopedStudents,
       mutatedStudents: [],
       activities: []
     };
   }
-  if (user.role === 'guru') {
-    const hasTid = Boolean(user.teacherId);
-    const myTeacher = hasTid ? full.teachers.find(t => t.id === user.teacherId) : null;
-    const waliClassObj = hasTid ? full.classes.find(c => c.waliId && c.waliId === user.teacherId) : null;
-    const waliKelas = (waliClassObj && waliClassObj.kode) || (myTeacher && myTeacher.waliKelas) || null;
-    const myAssignments = hasTid
-      ? full.assignments.filter(a => a.teacherId === user.teacherId || (waliKelas && a.kode === waliKelas))
-      : [];
-    const allowedClasses = new Set(myAssignments.map(a => a.kode));
-    if (waliKelas) allowedClasses.add(waliKelas);
 
-    const subjectIdByMapel = new Map(full.subjects.map(s => [s.namaArab, s.id]));
+  // role === 'guru' — query ONLY allowed classes & zero activities
+  const tahunSub = "(SELECT COALESCE(tahun, '2026/2027') FROM pesantren_profile WHERE id = 1)";
+  const semSub = "(SELECT COALESCE(semester, 'Ganjil') FROM pesantren_profile WHERE id = 1)";
+  const [profRes, clsRes, subRes, tRes, asgRes, apRes] = await env.DB.batch([
+    env.DB.prepare(getProfileSql(omitMedia)),
+    env.DB.prepare(`SELECT * FROM classes WHERE tahun = ${tahunSub} ORDER BY id ASC`),
+    env.DB.prepare('SELECT * FROM subjects ORDER BY COALESCE(sortOrder, id) ASC, id ASC'),
+    env.DB.prepare('SELECT id, nama, namaArab, initials, role, nuptk, waliKelas, active FROM teachers'),
+    env.DB.prepare(`SELECT * FROM assignments WHERE tahun = ${tahunSub} ORDER BY id ASC`),
+    env.DB.prepare(`SELECT assignmentId, sent FROM assignment_periods WHERE tahun = ${tahunSub} AND semester = ${semSub}`)
+  ]);
+  const { pesantren, bobot, activeTahun, activeSemester } = buildPesantrenPayload(profRes?.results?.[0], omitMedia);
+  const allClasses = clsRes.results || [];
+  const subjects = normalizeSubjects(subRes.results);
+  const waliByTeacherId = new Map();
+  for (const c of allClasses) {
+    if (c.waliId) waliByTeacherId.set(c.waliId, c.kode);
+  }
+  const hasTid = Boolean(user.teacherId);
+  const scopedTeachers = (tRes.results || []).map(t => ({
+    id: t.id,
+    nama: t.nama,
+    namaArab: t.namaArab,
+    initials: t.initials,
+    role: t.role,
+    nuptk: (hasTid && t.id === user.teacherId) ? t.nuptk : '',
+    waliKelas: waliByTeacherId.get(t.id) || null,
+    active: t.active === undefined || t.active === null ? true : Boolean(t.active)
+  }));
+  const myTeacher = hasTid ? scopedTeachers.find(t => t.id === user.teacherId) : null;
+  const waliClassObj = hasTid ? allClasses.find(c => c.waliId && c.waliId === user.teacherId) : null;
+  const waliKelas = (waliClassObj && waliClassObj.kode) || (myTeacher && myTeacher.waliKelas) || null;
+  const periodSentMap = new Map();
+  for (const r of (apRes.results || [])) {
+    periodSentMap.set(r.assignmentId, Boolean(r.sent));
+  }
+  const myAssignments = hasTid
+    ? (asgRes.results || [])
+        .filter(a => a.teacherId === user.teacherId || (waliKelas && a.kode === waliKelas))
+        .map(a => ({ ...a, sent: periodSentMap.get(a.id) ?? false }))
+    : [];
+  const allowedClasses = new Set(myAssignments.map(a => a.kode));
+  if (waliKelas) allowedClasses.add(waliKelas);
+  const allowedClassList = [...allowedClasses];
+
+  let scopedStudents = [];
+  let mutatedStudents = [];
+  if (allowedClassList.length > 0) {
+    const ph = allowedClassList.map(() => '?').join(',');
+    const guruStmts = [
+      env.DB.prepare(`
+        SELECT s.*, e.kelas AS enrKelas,
+               COALESCE(e.status, 'aktif') AS enrStatus,
+               COALESCE(e.mutasiCatatan, '') AS mutasiCatatan,
+               COALESCE(e.mutasiTanggal, '') AS mutasiTanggal
+        FROM student_enrollments e
+        JOIN students s ON s.id = e.studentId
+        WHERE e.tahun = ? AND e.semester = ? AND e.kelas IN (${ph})
+        ORDER BY s.id ASC
+      `).bind(activeTahun, activeSemester, ...allowedClassList),
+      env.DB.prepare(`
+        SELECT sc.studentId, sc.subjectId, sc.score
+        FROM student_enrollments e
+        CROSS JOIN scores sc ON sc.studentId = e.studentId AND sc.tahun = e.tahun AND sc.semester = e.semester
+        WHERE e.tahun = ? AND e.semester = ? AND e.kelas IN (${ph}) AND e.status = 'aktif'
+      `).bind(activeTahun, activeSemester, ...allowedClassList)
+    ];
+    if (waliKelas) {
+      guruStmts.push(
+        env.DB.prepare(`
+          SELECT att.studentId, att.sakit, att.izin, att.alpa
+          FROM student_enrollments e
+          JOIN student_attendance att ON att.studentId = e.studentId AND att.tahun = e.tahun AND att.semester = e.semester
+          WHERE e.tahun = ? AND e.semester = ? AND e.kelas = ? AND e.status = 'aktif'
+        `).bind(activeTahun, activeSemester, waliKelas)
+      );
+    }
+    const gRes = await env.DB.batch(guruStmts);
+    const scoreMap = new Map();
+    for (const row of (gRes[1]?.results || [])) {
+      let sm = scoreMap.get(row.studentId);
+      if (!sm) {
+        sm = {};
+        scoreMap.set(row.studentId, sm);
+      }
+      sm[row.subjectId] = row.score;
+    }
+    const attMap = new Map();
+    if (waliKelas && gRes[2]?.results) {
+      for (const r of gRes[2].results) attMap.set(r.studentId, r);
+    }
+
+    const subjectIdByMapel = new Map(subjects.map(s => [s.namaArab, s.id]));
     const taughtSubjectsByClass = new Map();
     for (const a of myAssignments) {
       if (hasTid && a.teacherId === user.teacherId) {
@@ -773,50 +1035,69 @@ async function buildScopedStateForUser(env, user, opts = {}) {
       }
     }
 
-    const scopedStudents = full.students
-      .filter(st => allowedClasses.has(st.kelas))
-      .map(st => {
-        if (waliKelas && st.kelas === waliKelas) return st;
-        const allowedSubs = taughtSubjectsByClass.get(st.kelas) || new Set();
+    for (const st of (gRes[0]?.results || [])) {
+      const enrKelas = st.enrKelas;
+      const enrStatus = st.enrStatus || 'aktif';
+      if (enrStatus === 'mutasi_keluar') {
+        if (waliKelas && enrKelas === waliKelas) {
+          mutatedStudents.push({
+            id: st.id,
+            nama: st.nama,
+            nis: st.nis,
+            nisn: st.nisn,
+            jk: st.jk,
+            kelas: enrKelas,
+            status: 'mutasi_keluar',
+            mutasiCatatan: st.mutasiCatatan || '',
+            mutasiTanggal: st.mutasiTanggal || ''
+          });
+        }
+        continue;
+      }
+      const allScores = scoreMap.get(st.id) || {};
+      if (waliKelas && enrKelas === waliKelas) {
+        const att = attMap.get(st.id);
+        delete st.enrKelas;
+        delete st.enrStatus;
+        delete st.mutasiCatatan;
+        delete st.mutasiTanggal;
+        st.kelas = enrKelas;
+        st.status = 'aktif';
+        st.sakit = att ? (att.sakit ?? 0) : 0;
+        st.izin = att ? (att.izin ?? 0) : 0;
+        st.alpa = att ? (att.alpa ?? 0) : 0;
+        st.scores = allScores;
+        scopedStudents.push(st);
+      } else {
+        const allowedSubs = taughtSubjectsByClass.get(enrKelas) || new Set();
         const filteredScores = {};
-        for (const [k, v] of Object.entries(st.scores || {})) {
+        for (const [k, v] of Object.entries(allScores)) {
           if (allowedSubs.has(Number(k))) filteredScores[k] = v;
         }
-        return {
+        scopedStudents.push({
           id: st.id,
           nama: st.nama,
           nis: st.nis,
           nisn: st.nisn,
-          kelas: st.kelas,
+          kelas: enrKelas,
           jk: st.jk,
           scores: filteredScores
-        };
-      });
-
-    const scopedTeachers = full.teachers.map(t => ({
-      id: t.id,
-      nama: t.nama,
-      namaArab: t.namaArab,
-      initials: t.initials,
-      role: t.role,
-      nuptk: (hasTid && t.id === user.teacherId) ? t.nuptk : '',
-      waliKelas: t.waliKelas,
-      active: t.active
-    }));
-
-    return {
-      pesantren: full.pesantren,
-      bobot: full.bobot,
-      classes: full.classes.filter(c => allowedClasses.has(c.kode)),
-      subjects: full.subjects,
-      teachers: scopedTeachers,
-      assignments: myAssignments,
-      students: scopedStudents,
-      mutatedStudents: waliKelas ? (full.mutatedStudents || []).filter(s => s.kelas === waliKelas) : [],
-      activities: []
-    };
+        });
+      }
+    }
   }
-  return full;
+
+  return {
+    pesantren,
+    bobot,
+    classes: allClasses.filter(c => allowedClasses.has(c.kode)),
+    subjects,
+    teachers: scopedTeachers,
+    assignments: myAssignments,
+    students: scopedStudents,
+    mutatedStudents,
+    activities: []
+  };
 }
 
 async function handleRequest(request, env, ctx) {
@@ -899,7 +1180,14 @@ async function handleRequest(request, env, ctx) {
 
     // Public branding
     if (method === 'GET' && pathname === '/api/public/branding') {
-      const p = (await env.DB.prepare('SELECT nama, namaArab, logoDataUrl, tahun, semester, adminWhatsapp FROM pesantren_profile WHERE id = 1').first()) || {};
+      const p = (await env.DB.prepare(`
+        SELECT nama, namaArab, logoDataUrl, tahun, semester, adminWhatsapp,
+               (watermarkDataUrl IS NOT NULL AND watermarkDataUrl != '') AS hasWatermark,
+               (length(COALESCE(logoDataUrl, '')) || ':' || substr(COALESCE(logoDataUrl, ''), 1, 24) || ':' ||
+                length(COALESCE(watermarkDataUrl, '')) || ':' || substr(COALESCE(watermarkDataUrl, ''), 1, 24)) AS mediaStamp
+        FROM pesantren_profile WHERE id = 1
+      `).first()) || {};
+      p.hasWatermark = Boolean(Number(p.hasWatermark));
       return jsonResponse(200, p, { 'Cache-Control': 'no-store' });
     }
 
@@ -916,23 +1204,31 @@ async function handleRequest(request, env, ctx) {
           recordLoginFailure(ip, uname);
           return jsonResponse(401, { error: 'Username atau password salah' });
         }
-        let userRow = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(uname).first();
+        let userRow = await env.DB.prepare(`
+          SELECT u.*, t.active AS teacherActive
+          FROM users u
+          LEFT JOIN teachers t ON t.id = u.teacherId
+          WHERE u.username = ?
+        `).bind(uname).first();
         if (!userRow && isValidNuptk(uname)) {
-          const teacherByNuptk = await env.DB.prepare('SELECT id FROM teachers WHERE nuptk = ?').bind(uname).first();
-          if (teacherByNuptk) {
-            userRow = await env.DB.prepare("SELECT * FROM users WHERE role = 'guru' AND teacherId = ? ORDER BY id ASC LIMIT 1").bind(teacherByNuptk.id).first();
-          }
+          userRow = await env.DB.prepare(`
+            SELECT u.*, t.active AS teacherActive
+            FROM teachers t
+            JOIN users u ON u.role = 'guru' AND u.teacherId = t.id
+            WHERE t.nuptk = ?
+            ORDER BY u.id ASC
+            LIMIT 1
+          `).bind(uname).first();
         }
         const pwOk = userRow
-          ? verifyPassword(pw, userRow.passwordHash)
-          : (verifyPassword(pw, DUMMY_PASSWORD_HASH), false);
+          ? await verifyPasswordAsync(pw, userRow.passwordHash)
+          : (await verifyPasswordAsync(pw, DUMMY_PASSWORD_HASH), false);
         if (!userRow || !pwOk) {
           recordLoginFailure(ip, uname);
           return jsonResponse(401, { error: 'Username atau password salah' });
         }
         if (userRow.role === 'guru' && userRow.teacherId) {
-          const tRow = await env.DB.prepare('SELECT active FROM teachers WHERE id = ?').bind(userRow.teacherId).first();
-          if (!tRow || Number(tRow.active ?? 1) === 0) {
+          if (userRow.teacherActive === null || userRow.teacherActive === undefined || Number(userRow.teacherActive) === 0) {
             return jsonResponse(403, { error: 'Akun guru ini sedang dinonaktifkan oleh Proktor/Admin' });
           }
         }
@@ -940,6 +1236,10 @@ async function handleRequest(request, env, ctx) {
         const oldToken = parseCookies(request).rdp_session;
         const token = randomBytes(32).toString('hex');
         const loginStmts = [];
+        if (isLegacyPasswordHash(userRow.passwordHash)) {
+          const upgradedHash = await hashPasswordAsync(pw);
+          loginStmts.push(env.DB.prepare('UPDATE users SET passwordHash = ? WHERE id = ?').bind(upgradedHash, userRow.id));
+        }
         if (oldToken) loginStmts.push(env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(oldToken));
         if (Math.random() < 0.05) {
           const cutoff = new Date(Date.now() - SESSION_TTL_MS).toISOString();
@@ -979,18 +1279,28 @@ async function handleRequest(request, env, ctx) {
       // Auth: Current session
       if (method === 'GET' && pathname === '/api/me') {
         const user = await getSessionUser(request, env);
-        return jsonResponse(200, user ? { authenticated: true, user } : { authenticated: false });
+        const extra = (!user && request._rdpClearDeadCookie) ? { 'Set-Cookie': buildSessionCookie(request, '', 0) } : {};
+        return jsonResponse(200, user ? { authenticated: true, user } : { authenticated: false }, extra);
       }
 
       // Single-RTT app bootstrap (returns branding if unauthenticated, or user + scoped state if authenticated)
       if (method === 'GET' && pathname === '/api/bootstrap') {
         const user = await getSessionUser(request, env);
         if (user && ['admin', 'guru', 'siswa', 'viewer'].includes(user.role)) {
-          const state = await buildScopedStateForUser(env, user, { omitMedia: false });
+          const omitMedia = url.searchParams.get('omitMedia') === '1';
+          const state = await buildScopedStateForUser(env, user, { omitMedia });
           return jsonResponse(200, { authenticated: true, user, state });
         }
-        const branding = (await env.DB.prepare('SELECT nama, namaArab, logoDataUrl, tahun, semester, adminWhatsapp FROM pesantren_profile WHERE id = 1').first()) || {};
-        return jsonResponse(200, { authenticated: false, branding });
+        const branding = (await env.DB.prepare(`
+          SELECT nama, namaArab, logoDataUrl, tahun, semester, adminWhatsapp,
+                 (watermarkDataUrl IS NOT NULL AND watermarkDataUrl != '') AS hasWatermark,
+                 (length(COALESCE(logoDataUrl, '')) || ':' || substr(COALESCE(logoDataUrl, ''), 1, 24) || ':' ||
+                  length(COALESCE(watermarkDataUrl, '')) || ':' || substr(COALESCE(watermarkDataUrl, ''), 1, 24)) AS mediaStamp
+          FROM pesantren_profile WHERE id = 1
+        `).first()) || {};
+        branding.hasWatermark = Boolean(Number(branding.hasWatermark));
+        const extra = request._rdpClearDeadCookie ? { 'Set-Cookie': buildSessionCookie(request, '', 0) } : {};
+        return jsonResponse(200, { authenticated: false, branding }, extra);
       }
 
       // Auth: Change own password (rotates session token, with throttling)
@@ -1010,14 +1320,15 @@ async function handleRequest(request, env, ctx) {
           return jsonResponse(400, { error: 'Password baru minimal 6 karakter (tanpa spasi saja)' });
         }
         const row = await env.DB.prepare('SELECT id, passwordHash FROM users WHERE id = ?').bind(user.id).first();
-        if (!row || !verifyPassword(oldPw, row.passwordHash)) {
+        if (!row || !(await verifyPasswordAsync(oldPw, row.passwordHash))) {
           recordPwChangeFailure(user.id);
           return jsonResponse(400, { error: 'Password lama tidak sesuai' });
         }
         clearPwChangeFailures(user.id);
+        const newHash = await hashPasswordAsync(newPw);
         const newToken = randomBytes(32).toString('hex');
         await env.DB.batch([
-          env.DB.prepare('UPDATE users SET passwordHash = ? WHERE id = ?').bind(hashPassword(newPw), user.id),
+          env.DB.prepare('UPDATE users SET passwordHash = ? WHERE id = ?').bind(newHash, user.id),
           env.DB.prepare('DELETE FROM sessions WHERE userId = ?').bind(user.id),
           env.DB.prepare('INSERT INTO sessions (token, userId, createdAt) VALUES (?, ?, ?)').bind(newToken, user.id, new Date().toISOString())
         ]);
@@ -1026,9 +1337,9 @@ async function handleRequest(request, env, ctx) {
         });
       }
 
-      // Users management (Admin full access, Viewer read-only list without passwordHash)
+      // Users management (Admin only — hidden from public Demo/Viewer to protect real usernames)
       if (method === 'GET' && pathname === '/api/users') {
-        const { error } = await requireRole(request, env, ['admin', 'viewer']);
+        const { error } = await requireRole(request, env, ['admin']);
         if (error) return error;
         const res = await env.DB.prepare('SELECT id, username, role, displayName, teacherId, studentId FROM users ORDER BY id ASC').all();
         return jsonResponse(200, { users: res.results || [] });
@@ -1074,7 +1385,7 @@ async function handleRequest(request, env, ctx) {
           VALUES (?, ?, ?, ?, ?, ?)
         `).bind(
           cleanUsername,
-          hashPassword(cleanPassword),
+          await hashPasswordAsync(cleanPassword),
           role,
           cleanDisplay,
           linkedTeacherId,
@@ -1098,7 +1409,7 @@ async function handleRequest(request, env, ctx) {
         const isSelfReset = uid === current.id;
         const newToken = isSelfReset ? randomBytes(32).toString('hex') : null;
         const stmts = [
-          env.DB.prepare('UPDATE users SET passwordHash = ? WHERE id = ?').bind(hashPassword(cleanPw), uid),
+          env.DB.prepare('UPDATE users SET passwordHash = ? WHERE id = ?').bind(await hashPasswordAsync(cleanPw), uid),
           env.DB.prepare('DELETE FROM sessions WHERE userId = ?').bind(uid)
         ];
         if (isSelfReset && newToken) {
@@ -1140,8 +1451,15 @@ async function handleRequest(request, env, ctx) {
         const { error } = await requireRole(request, env, ['admin']);
         if (error) return error;
         const tables = ['pesantren_profile', 'classes', 'subjects', 'teachers', 'assignments', 'assignment_periods', 'students', 'student_enrollments', 'student_attendance', 'scores', 'activities', 'users'];
-        const results = await env.DB.batch(tables.map(t => env.DB.prepare(`SELECT * FROM ${t}`)));
+        const selectSqls = tables.map(t => t === 'activities'
+          ? 'SELECT * FROM (SELECT * FROM activities ORDER BY id DESC LIMIT 500) ORDER BY id ASC'
+          : `SELECT * FROM ${t}`);
+        const results = await env.DB.batch(selectSqls.map(sql => env.DB.prepare(sql)));
         const lines = [`-- RDP D1 SQL Backup (${new Date().toISOString()})`];
+        lines.push('DELETE FROM sessions;');
+        for (const tbl of [...tables].reverse()) {
+          lines.push(`DELETE FROM ${tbl};`);
+        }
         tables.forEach((tbl, idx) => {
           const rows = results[idx]?.results || [];
           for (const r of rows) {
@@ -1165,7 +1483,7 @@ async function handleRequest(request, env, ctx) {
       if (method === 'PUT' && pathname === '/api/pesantren') {
         const { user: actorUser, error } = await requireRole(request, env, ['admin']);
         if (error) return error;
-        const body = await readJsonBody(request);
+        const body = await readJsonBody(request, 4 * 1024 * 1024);
         const allowed = [
           'nama', 'namaArab', 'nspp', 'npsn', 'alamat', 'kotaArab', 'tanggalArab',
           'kepala', 'kepalaArab', 'tahun', 'semester', 'semesterArab', 'kurikulum',
@@ -1181,23 +1499,30 @@ async function handleRequest(request, env, ctx) {
             }
           }
         }
-        if (Object.prototype.hasOwnProperty.call(body, 'logoDataUrl') || Object.prototype.hasOwnProperty.call(body, 'watermarkDataUrl')) {
-          const curImgs = (await env.DB.prepare('SELECT logoDataUrl, watermarkDataUrl FROM pesantren_profile WHERE id = 1').first()) || {};
-          const nextLogo = Object.prototype.hasOwnProperty.call(body, 'logoDataUrl') ? (body.logoDataUrl || '') : (curImgs.logoDataUrl || '');
-          const nextWm = Object.prototype.hasOwnProperty.call(body, 'watermarkDataUrl') ? (body.watermarkDataUrl || '') : (curImgs.watermarkDataUrl || '');
+        const hasLogo = Object.prototype.hasOwnProperty.call(body, 'logoDataUrl');
+        const hasWm = Object.prototype.hasOwnProperty.call(body, 'watermarkDataUrl');
+        const hasKkm = Object.prototype.hasOwnProperty.call(body, 'kkmDefault');
+        const hasPred = Object.prototype.hasOwnProperty.call(body, 'predikatConfig');
+        const hasReleased = Object.prototype.hasOwnProperty.call(body, 'raporReleased');
+        const hasPeriodChange = Object.prototype.hasOwnProperty.call(body, 'semester') || Object.prototype.hasOwnProperty.call(body, 'tahun');
+        const needCurProf = hasLogo || hasWm || hasKkm || hasPred || hasReleased || hasPeriodChange;
+        const curProf = needCurProf
+          ? ((await env.DB.prepare(
+              (hasLogo || hasWm)
+                ? 'SELECT tahun, semester, kkmDefault, predikatConfig, raporReleased, logoDataUrl, watermarkDataUrl FROM pesantren_profile WHERE id = 1'
+                : 'SELECT tahun, semester, kkmDefault, predikatConfig, raporReleased FROM pesantren_profile WHERE id = 1'
+            ).first()) || {})
+          : {};
+        if (hasLogo || hasWm) {
+          const nextLogo = hasLogo ? (body.logoDataUrl || '') : (curProf.logoDataUrl || '');
+          const nextWm = hasWm ? (body.watermarkDataUrl || '') : (curProf.watermarkDataUrl || '');
           if (String(nextLogo).length + String(nextWm).length > 1500000) {
             return jsonResponse(400, { error: 'Total ukuran gabungan Logo + Watermark melebihi batas D1 (maks 1.5 MB)' });
           }
         }
         const sets = [];
         const vals = [];
-        const hasKkm = Object.prototype.hasOwnProperty.call(body, 'kkmDefault');
-        const hasPred = Object.prototype.hasOwnProperty.call(body, 'predikatConfig');
-        let curProf = null;
-        if (hasKkm || hasPred) {
-          curProf = (await env.DB.prepare('SELECT kkmDefault, predikatConfig FROM pesantren_profile WHERE id = 1').first()) || {};
-        }
-        let effectiveKkm = (curProf && curProf.kkmDefault !== undefined && curProf.kkmDefault !== null) ? Number(curProf.kkmDefault) : 75;
+        let effectiveKkm = (curProf.kkmDefault !== undefined && curProf.kkmDefault !== null) ? Number(curProf.kkmDefault) : 75;
         if (hasKkm) {
           const parsedKkm = parseBoundedInt(body.kkmDefault, 0, 100);
           if (parsedKkm === null) {
@@ -1212,7 +1537,7 @@ async function handleRequest(request, env, ctx) {
           }
           sets.push('predikatConfig = ?');
           vals.push(parsedPred.value ? JSON.stringify(parsedPred.value) : null);
-        } else if (hasKkm && curProf && curProf.predikatConfig) {
+        } else if (hasKkm && curProf.predikatConfig) {
           let existingLabels = null;
           try {
             const oldArr = JSON.parse(curProf.predikatConfig);
@@ -1230,6 +1555,8 @@ async function handleRequest(request, env, ctx) {
         };
         const requiredNonEmpty = new Set(['nama', 'namaArab']);
         let releasedChangedTo = null;
+        let nextTahun = curProf.tahun || '2026/2027';
+        let nextSemester = curProf.semester || 'Ganjil';
         for (const key of allowed) {
           if (Object.prototype.hasOwnProperty.call(body, key)) {
             if (key === 'predikatConfig') continue;
@@ -1240,6 +1567,7 @@ async function handleRequest(request, env, ctx) {
             if (requiredNonEmpty.has(key)) {
               const cleanStr = String(rawVal ?? '').trim();
               if (!cleanStr) return jsonResponse(400, { error: `Kolom ${key} tidak boleh kosong` });
+              if (cleanStr.length > 500) return jsonResponse(400, { error: `Kolom ${key} maksimal 500 karakter` });
               sets.push(`${key} = ?`);
               vals.push(cleanStr);
               continue;
@@ -1249,6 +1577,7 @@ async function handleRequest(request, env, ctx) {
               if (!cleanTahun || cleanTahun.length < 4 || cleanTahun.length > 32) {
                 return jsonResponse(400, { error: 'Tahun pelajaran tidak valid (4–32 karakter)' });
               }
+              nextTahun = cleanTahun;
               sets.push('tahun = ?');
               vals.push(cleanTahun);
               continue;
@@ -1258,6 +1587,7 @@ async function handleRequest(request, env, ctx) {
               if (!['Ganjil', 'Genap'].includes(semStr)) {
                 return jsonResponse(400, { error: 'Semester harus Ganjil atau Genap' });
               }
+              nextSemester = semStr;
               sets.push('semester = ?');
               vals.push(semStr);
               if (!Object.prototype.hasOwnProperty.call(body, 'semesterArab')) {
@@ -1313,18 +1643,35 @@ async function handleRequest(request, env, ctx) {
               vals.push(cleanNote);
               continue;
             }
+            const strVal = rawVal === null ? null : String(rawVal);
+            if (key !== 'logoDataUrl' && key !== 'watermarkDataUrl' && strVal !== null && strVal.length > 500) {
+              return jsonResponse(400, { error: `Kolom ${key} maksimal 500 karakter` });
+            }
             sets.push(`${key} = ?`);
-            vals.push(rawVal === null ? null : String(rawVal));
+            vals.push(strVal);
           }
         }
-        let carriedOver = 0;
-        let prevReleased = null;
-        if (releasedChangedTo !== null) {
-          const prevRow = await env.DB.prepare('SELECT raporReleased FROM pesantren_profile WHERE id = 1').first();
-          prevReleased = prevRow ? Boolean(Number(prevRow.raporReleased)) : false;
-        }
+        const prevReleased = Boolean(Number(curProf.raporReleased));
+        const shouldCarryOver = hasPeriodChange && nextSemester === 'Genap';
+        const writeStmts = [];
         if (sets.length > 0) {
-          await env.DB.prepare(`UPDATE pesantren_profile SET ${sets.join(', ')} WHERE id = 1`).bind(...vals).run();
+          writeStmts.push(env.DB.prepare(`UPDATE pesantren_profile SET ${sets.join(', ')} WHERE id = 1`).bind(...vals));
+        }
+        let carryIdx = -1;
+        if (shouldCarryOver) {
+          carryIdx = writeStmts.length;
+          writeStmts.push(env.DB.prepare(`
+            INSERT OR IGNORE INTO student_enrollments
+              (studentId, tahun, semester, kelas, status, mutasiCatatan, mutasiTanggal, sakit, izin, alpa)
+            SELECT studentId, tahun, 'Genap', kelas, 'aktif', '', '', 0, 0, 0
+            FROM student_enrollments
+            WHERE tahun = ? AND semester = 'Ganjil' AND status = 'aktif'
+          `).bind(nextTahun));
+        }
+        let carriedOver = 0;
+        if (writeStmts.length > 0) {
+          const writeRes = await env.DB.batch(writeStmts);
+          if (carryIdx >= 0) carriedOver = Number(writeRes[carryIdx]?.meta?.changes || 0);
         }
         if (releasedChangedTo !== null && prevReleased !== Boolean(releasedChangedTo)) {
           scheduleActivityLog(
@@ -1335,17 +1682,6 @@ async function handleRequest(request, env, ctx) {
               ? 'Membuka akses rapor santri (Rilis Resmi)'
               : 'Menutup akses rapor santri (Belum Dirilis)'
           );
-        }
-        const effectivePeriod = await getActivePeriod(env.DB);
-        if (effectivePeriod.semester === 'Genap') {
-          const carryInfo = await env.DB.prepare(`
-            INSERT OR IGNORE INTO student_enrollments
-              (studentId, tahun, semester, kelas, status, mutasiCatatan, mutasiTanggal, sakit, izin, alpa)
-            SELECT studentId, tahun, 'Genap', kelas, 'aktif', '', '', 0, 0, 0
-            FROM student_enrollments
-            WHERE tahun = ? AND semester = 'Ganjil' AND COALESCE(status, 'aktif') = 'aktif'
-          `).bind(effectivePeriod.tahun).run();
-          carriedOver = Number(carryInfo.meta?.changes || 0);
         }
         return jsonResponse(200, { ok: true, carriedOver });
       }
@@ -1449,7 +1785,7 @@ async function handleRequest(request, env, ctx) {
         const classId = Number(classDelMatch[1]);
         const cls = await env.DB.prepare('SELECT * FROM classes WHERE id = ?').bind(classId).first();
         if (!cls) return jsonResponse(404, { error: 'Kelas tidak ditemukan' });
-        const stRow = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM student_enrollments WHERE tahun = ? AND kelas = ? AND COALESCE(status, 'aktif') = 'aktif'").bind(cls.tahun, cls.kode).first();
+        const stRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM student_enrollments WHERE tahun = ? AND kelas = ?').bind(cls.tahun, cls.kode).first();
         const stCount = Number(stRow?.cnt || 0);
         if (stCount > 0) {
           return jsonResponse(409, { error: `Kelas ${cls.kode} masih memiliki ${stCount} santri di tahun ${cls.tahun}. Hapus atau pindahkan santri terlebih dahulu.` });
@@ -1467,7 +1803,7 @@ async function handleRequest(request, env, ctx) {
       if (method === 'POST' && pathname === '/api/teachers') {
         const { error } = await requireRole(request, env, ['admin']);
         if (error) return error;
-        const body = await readJsonBody(request);
+        const body = await readJsonBody(request, 4 * 1024 * 1024);
         const isBulk = Array.isArray(body.teachers);
         const list = (isBulk ? body.teachers : [body]).filter(x => x && typeof x === 'object');
 
@@ -1512,8 +1848,12 @@ async function handleRequest(request, env, ctx) {
             }
           }
         }
-        const defaultGuruHash = DEFAULT_GURU_PASSWORD_HASH;
-        const resolveTeacherPwHash = (pw) => (pw === 'guru123' ? DEFAULT_GURU_PASSWORD_HASH : hashPassword(pw));
+        let _defaultGuruHash = null;
+        const getDefaultGuruHash = async () => {
+          if (!_defaultGuruHash) _defaultGuruHash = await hashPasswordAsync('guru123');
+          return _defaultGuruHash;
+        };
+        const resolveTeacherPwHash = (pw) => (pw === 'guru123' ? getDefaultGuruHash() : hashPasswordAsync(pw));
 
         const [tRes, uRes] = await env.DB.batch([
           env.DB.prepare('SELECT id, nuptk, waliKelas FROM teachers'),
@@ -1608,7 +1948,7 @@ async function handleRequest(request, env, ctx) {
               if (explicitPw) {
                 gStmts.push(
                   env.DB.prepare("UPDATE users SET username = ?, passwordHash = ?, displayName = ? WHERE role = 'guru' AND teacherId = ?")
-                    .bind(uname, resolveTeacherPwHash(explicitPw), nama, tid)
+                    .bind(uname, await resolveTeacherPwHash(explicitPw), nama, tid)
                 );
               } else {
                 gStmts.push(
@@ -1619,7 +1959,7 @@ async function handleRequest(request, env, ctx) {
             } else if (explicitPw) {
               gStmts.push(
                 env.DB.prepare('UPDATE users SET username = ?, passwordHash = ?, displayName = ?, teacherId = ? WHERE id = ?')
-                  .bind(uname, resolveTeacherPwHash(explicitPw), nama, tid, existingByTeacher.id),
+                  .bind(uname, await resolveTeacherPwHash(explicitPw), nama, tid, existingByTeacher.id),
                 env.DB.prepare('DELETE FROM sessions WHERE userId = ?').bind(existingByTeacher.id)
               );
             } else {
@@ -1634,7 +1974,7 @@ async function handleRequest(request, env, ctx) {
               if (explicitPw) {
                 gStmts.push(
                   env.DB.prepare("UPDATE users SET username = ?, passwordHash = ?, displayName = ? WHERE role = 'guru' AND teacherId = ?")
-                    .bind(uname, resolveTeacherPwHash(explicitPw), nama, tid)
+                    .bind(uname, await resolveTeacherPwHash(explicitPw), nama, tid)
                 );
               } else {
                 gStmts.push(
@@ -1645,7 +1985,7 @@ async function handleRequest(request, env, ctx) {
             } else if (explicitPw) {
               gStmts.push(
                 env.DB.prepare('UPDATE users SET username = ?, passwordHash = ?, displayName = ?, teacherId = ? WHERE id = ?')
-                  .bind(uname, resolveTeacherPwHash(explicitPw), nama, tid, existingByUsername.id),
+                  .bind(uname, await resolveTeacherPwHash(explicitPw), nama, tid, existingByUsername.id),
                 env.DB.prepare('DELETE FROM sessions WHERE userId = ?').bind(existingByUsername.id)
               );
             } else {
@@ -1662,7 +2002,7 @@ async function handleRequest(request, env, ctx) {
               env.DB.prepare(`
                 INSERT OR IGNORE INTO users (username, passwordHash, role, displayName, teacherId, studentId)
                 VALUES (?, ?, 'guru', ?, ?, NULL)
-              `).bind(uname, explicitPw ? resolveTeacherPwHash(explicitPw) : defaultGuruHash, nama, tid)
+              `).bind(uname, await resolveTeacherPwHash(explicitPw || 'guru123'), nama, tid)
             );
           }
           groups.push(gStmts);
@@ -1764,7 +2104,7 @@ async function handleRequest(request, env, ctx) {
         }
         if (body.password && String(body.password).trim()) {
           stmts.push(
-            env.DB.prepare("UPDATE users SET passwordHash = ? WHERE role = 'guru' AND teacherId = ?").bind(hashPassword(String(body.password)), teacherId),
+            env.DB.prepare("UPDATE users SET passwordHash = ? WHERE role = 'guru' AND teacherId = ?").bind(await hashPasswordAsync(String(body.password)), teacherId),
             env.DB.prepare("DELETE FROM sessions WHERE userId IN (SELECT id FROM users WHERE role = 'guru' AND teacherId = ?)").bind(teacherId)
           );
         }
@@ -1778,11 +2118,11 @@ async function handleRequest(request, env, ctx) {
         const teacherId = decodeURIComponent(teacherMatch[1]);
         const [exRes, asgRes, waliRes] = await env.DB.batch([
           env.DB.prepare('SELECT id FROM teachers WHERE id = ?').bind(teacherId),
-          env.DB.prepare('SELECT COUNT(*) AS cnt FROM assignments WHERE teacherId = ?').bind(teacherId),
-          env.DB.prepare('SELECT COUNT(*) AS cnt FROM classes WHERE waliId = ?').bind(teacherId)
+          env.DB.prepare('SELECT 1 AS hit FROM assignments WHERE teacherId = ? LIMIT 1').bind(teacherId),
+          env.DB.prepare('SELECT 1 AS hit FROM classes WHERE waliId = ? LIMIT 1').bind(teacherId)
         ]);
         if (!exRes.results?.length) return jsonResponse(404, { error: 'Guru tidak ditemukan' });
-        if (Number(asgRes.results?.[0]?.cnt || 0) > 0 || Number(waliRes.results?.[0]?.cnt || 0) > 0) {
+        if ((asgRes.results?.length || 0) > 0 || (waliRes.results?.length || 0) > 0) {
           return jsonResponse(409, {
             error: 'Guru masih memiliki riwayat penugasan/wali kelas. Gunakan tombol "Nonaktifkan" agar arsip nilai & rapor tahun lalu tetap aman.'
           });
@@ -1968,10 +2308,10 @@ async function handleRequest(request, env, ctx) {
         const oldSub = await env.DB.prepare('SELECT namaArab FROM subjects WHERE id = ?').bind(subId).first();
         if (!oldSub) return jsonResponse(404, { error: 'Mata pelajaran tidak ditemukan' });
         const [scRes, asgRes] = await env.DB.batch([
-          env.DB.prepare('SELECT COUNT(*) AS cnt FROM scores WHERE subjectId = ?').bind(subId),
-          env.DB.prepare('SELECT COUNT(*) AS cnt FROM assignments WHERE mapel = ?').bind(oldSub.namaArab)
+          env.DB.prepare('SELECT 1 AS hit FROM scores WHERE subjectId = ? LIMIT 1').bind(subId),
+          env.DB.prepare('SELECT 1 AS hit FROM assignments WHERE mapel = ? LIMIT 1').bind(oldSub.namaArab)
         ]);
-        if (Number(scRes.results?.[0]?.cnt || 0) > 0 || Number(asgRes.results?.[0]?.cnt || 0) > 0) {
+        if ((scRes.results?.length || 0) > 0 || (asgRes.results?.length || 0) > 0) {
           return jsonResponse(409, {
             error: 'Mata pelajaran masih memiliki riwayat nilai atau penugasan. Gunakan tombol "Nonaktifkan" agar arsip rapor tetap aman.'
           });
@@ -1984,7 +2324,7 @@ async function handleRequest(request, env, ctx) {
       if (method === 'POST' && pathname === '/api/students') {
         const { user: actorUser, error } = await requireRole(request, env, ['admin']);
         if (error) return error;
-        const body = await readJsonBody(request);
+        const body = await readJsonBody(request, 4 * 1024 * 1024);
         const { tahun: activeTahun, semester: activeSemester } = await getActivePeriod(env.DB);
         if (body.tahun && String(body.tahun).trim() !== activeTahun) {
           return jsonResponse(409, { error: `Tahun pelajaran aktif telah berubah menjadi ${activeTahun}. Silakan muat ulang halaman.` });
@@ -2000,16 +2340,20 @@ async function handleRequest(request, env, ctx) {
           if (!singleNama || !singleKelas) {
             return jsonResponse(400, { error: 'Nama santri dan kelas wajib diisi' });
           }
-          const clsRow = await env.DB.prepare('SELECT id FROM classes WHERE tahun = ? AND kode = ?').bind(activeTahun, singleKelas).first();
-          if (!clsRow) {
-            return jsonResponse(400, { error: `Kelas "${singleKelas}" tidak ditemukan di tahun pelajaran ${activeTahun}` });
-          }
         }
-        const [existingRows, existingUsersRes, subjectsRes] = await env.DB.batch([
+        const [existingRows, existingUsersRes, subjectsRes, classesRes] = await env.DB.batch([
           env.DB.prepare("SELECT id, nisn FROM students WHERE nisn != ''"),
           env.DB.prepare('SELECT username FROM users'),
-          env.DB.prepare('SELECT id FROM subjects')
+          env.DB.prepare('SELECT id FROM subjects'),
+          env.DB.prepare('SELECT kode FROM classes WHERE tahun = ?').bind(activeTahun)
         ]);
+        const validClassKodes = new Set((classesRes.results || []).map(c => c.kode));
+        for (const st of list) {
+          const tk = String(st.kelas || '').trim();
+          if (tk && !validClassKodes.has(tk)) {
+            return jsonResponse(400, { error: `Kelas "${tk}" tidak ditemukan di tahun pelajaran ${activeTahun}` });
+          }
+        }
         const byNisn = new Map();
         for (const r of (existingRows.results || [])) {
           if (isValidNisn(r.nisn)) byNisn.set(r.nisn, r.id);
@@ -2084,7 +2428,10 @@ async function handleRequest(request, env, ctx) {
           }
         }
 
-        const defaultSiswaHash = DEFAULT_SISWA_PASSWORD_HASH;
+        let defaultSiswaHash = null;
+        if (parsedRows.some(it => it.uname && !existingUsernames.has(it.uname))) {
+          defaultSiswaHash = await hashPasswordAsync('mtswihebat');
+        }
         let added = 0;
         let updated = 0;
         let lastStId = 0;
@@ -2349,7 +2696,7 @@ async function handleRequest(request, env, ctx) {
       if (method === 'POST' && pathname === '/api/assignments') {
         const { error } = await requireRole(request, env, ['admin']);
         if (error) return error;
-        const body = await readJsonBody(request);
+        const body = await readJsonBody(request, 2 * 1024 * 1024);
         const { tahun: activeTahun } = await getActivePeriod(env.DB);
         if (body.tahun && String(body.tahun).trim() !== activeTahun) {
           return jsonResponse(409, { error: `Tahun pelajaran aktif telah berubah menjadi ${activeTahun}. Silakan muat ulang halaman.` });
@@ -2473,7 +2820,7 @@ async function handleRequest(request, env, ctx) {
       if (method === 'PUT' && pathname === '/api/scores') {
         const { user, error } = await requireRole(request, env, ['admin', 'guru']);
         if (error) return error;
-        const body = await readJsonBody(request);
+        const body = await readJsonBody(request, 4 * 1024 * 1024);
         const { tahun: activeTahun, semester: activeSemester } = await getActivePeriod(env.DB);
         if ((body.tahun && String(body.tahun) !== activeTahun) || (body.semester && String(body.semester) !== activeSemester)) {
           return jsonResponse(409, { error: `Periode aktif telah berubah menjadi ${activeTahun} (${activeSemester}). Silakan muat ulang halaman.` });
@@ -2563,26 +2910,24 @@ async function handleRequest(request, env, ctx) {
         return jsonResponse(200, { ok: true });
       }
 
-      // Activities: Add (user & level derived strictly from session)
+      // Activities: Add (Admin-only; user, level & timestamp derived strictly from server)
       if (method === 'POST' && pathname === '/api/activities') {
-        const { user: sessionUser, error } = await requireRole(request, env, ['admin', 'guru']);
+        const { user: sessionUser, error } = await requireRole(request, env, ['admin']);
         if (error) return error;
-        const { activity, time } = await readJsonBody(request, 16 * 1024);
+        const { activity } = await readJsonBody(request, 16 * 1024);
         const cleanActivity = String(activity || '').trim().slice(0, 500);
         if (!cleanActivity) return jsonResponse(400, { error: 'Aktivitas wajib diisi' });
-        const derivedLevel = sessionUser.role === 'admin' ? 'Admin' : 'Guru';
-        const cleanTime = String(time || 'Baru saja').trim().slice(0, 60) || 'Baru saja';
         await env.DB.prepare('INSERT INTO activities (user, level, activity, time) VALUES (?, ?, ?, ?)')
-          .bind(sessionUser.displayName || sessionUser.username, derivedLevel, cleanActivity, cleanTime)
+          .bind(sessionUser.displayName || sessionUser.username, 'Admin', cleanActivity, formatWibTimestamp())
           .run();
         return jsonResponse(201, { ok: true });
       }
 
     return jsonResponse(404, { error: 'Not found' });
   } catch (err) {
-    console.error('[WORKER ERROR]', method, pathname, err);
+    console.error(JSON.stringify({ level: 'error', source: 'worker', method, pathname, error: String((err && err.message) || err) }));
     if (err && err.message === 'Payload too large') {
-      return jsonResponse(413, { error: 'Ukuran data terlalu besar (maksimal 15 MB)' });
+      return jsonResponse(413, { error: 'Ukuran data terlalu besar' });
     }
     if (err instanceof SyntaxError || err instanceof URIError || (err && err.code === 'ERR_INVALID_URL')) {
       return jsonResponse(400, { error: 'Format permintaan tidak valid' });

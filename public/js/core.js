@@ -195,9 +195,135 @@ function getActiveTeachers() {
   return (state.teachers || []).filter(t => t.active !== false);
 }
 
+// Per-epoch memoization caches for expensive O(N*M) class/ranking computations
+let _scoreCacheEpoch = 0;
+let _effSubjectsCache = new Map();
+let _classScoredCtxCache = new Map();
+let _classRankMapCache = new Map();
+let _scoreCacheStructKey = '';
+
+function invalidateScoreCalcCache() {
+  _scoreCacheEpoch++;
+  _effSubjectsCache.clear();
+  _classScoredCtxCache.clear();
+  _classRankMapCache.clear();
+  _scoreCacheStructKey = '';
+}
+
+function ensureScoreCacheFresh() {
+  const key = `${state.mode}|${(state.students || []).length}|${(state.subjects || []).length}|${(state.assignments || []).length}`;
+  if (key !== _scoreCacheStructKey) {
+    _effSubjectsCache.clear();
+    _classScoredCtxCache.clear();
+    _classRankMapCache.clear();
+    _scoreCacheStructKey = key;
+  }
+}
+
+const RDP_MEDIA_CACHE_KEY = 'rdp_cached_media_v1';
+function readCachedMedia() {
+  try {
+    const raw = sessionStorage.getItem(RDP_MEDIA_CACHE_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (!obj || !obj.mediaStamp) return null;
+    return obj;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeCachedMedia(p) {
+  if (!p || p.mediaOmitted) return;
+  try {
+    const stamp = p.mediaStamp || computeLocalMediaStamp(p);
+    if (!stamp) return;
+    sessionStorage.setItem(RDP_MEDIA_CACHE_KEY, JSON.stringify({
+      mediaStamp: stamp,
+      logoDataUrl: p.logoDataUrl || null,
+      watermarkDataUrl: p.watermarkDataUrl || null
+    }));
+  } catch (_) {}
+}
+
+function clearCachedMedia() {
+  try { sessionStorage.removeItem(RDP_MEDIA_CACHE_KEY); } catch (_) {}
+}
+
+let _cleanSettingsSnapshot = null;
+function captureCleanSettingsSnapshot() {
+  try {
+    _cleanSettingsSnapshot = {
+      pesantren: JSON.parse(JSON.stringify(state.pesantren || {})),
+      kkm: state.bobot ? state.bobot.kkm : 75
+    };
+  } catch (_) {
+    _cleanSettingsSnapshot = null;
+  }
+}
+
+function restoreCleanSettingsSnapshot() {
+  if (!_cleanSettingsSnapshot) return;
+  try {
+    state.pesantren = JSON.parse(JSON.stringify(_cleanSettingsSnapshot.pesantren));
+    if (state.bobot) state.bobot.kkm = _cleanSettingsSnapshot.kkm;
+    invalidateScoreCalcCache();
+  } catch (_) {}
+}
+
+const _activePrintBlobUrls = [];
+function createPrintBlobUrlIfPossible(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return dataUrl || '';
+  if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof atob !== 'function') {
+    return dataUrl;
+  }
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx < 0) return dataUrl;
+    const meta = dataUrl.slice(5, commaIdx);
+    const mime = meta.split(';')[0] || 'image/png';
+    const b64 = dataUrl.slice(commaIdx + 1);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    _activePrintBlobUrls.push(blobUrl);
+    setTimeout(() => {
+      try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+      const idx = _activePrintBlobUrls.indexOf(blobUrl);
+      if (idx >= 0) _activePrintBlobUrls.splice(idx, 1);
+    }, 5 * 60 * 1000);
+    return blobUrl;
+  } catch (_) {
+    return dataUrl;
+  }
+}
+
+window.addEventListener('pagehide', () => {
+  if (typeof flushPendingLocalScoreDraft === 'function') flushPendingLocalScoreDraft();
+  while (_activePrintBlobUrls.length > 0) {
+    const u = _activePrintBlobUrls.pop();
+    try { URL.revokeObjectURL(u); } catch (_) {}
+  }
+});
+
+window.addEventListener('beforeunload', (ev) => {
+  const hasDirty = state.dirtyForms && Object.values(state.dirtyForms).some(Boolean);
+  if (hasDirty) {
+    ev.preventDefault();
+    ev.returnValue = '';
+  }
+});
+
 function getEffectiveSubjects(kelasKode = null) {
+  ensureScoreCacheFresh();
+  const cacheKey = kelasKode ? String(kelasKode) : '__ALL__';
+  if (_effSubjectsCache.has(cacheKey)) return _effSubjectsCache.get(cacheKey);
   const subs = state.subjects || [];
-  if (state.mode === 'siswa') return subs;
+  if (state.mode === 'siswa') {
+    _effSubjectsCache.set(cacheKey, subs);
+    return subs;
+  }
   const usedIds = new Set();
   const assignmentsPool = kelasKode
     ? (state.assignments || []).filter(a => a.kode === kelasKode)
@@ -212,7 +338,9 @@ function getEffectiveSubjects(kelasKode = null) {
       if (hasScoreValue(v)) usedIds.add(Number(k));
     }
   }
-  return subs.filter(s => s.active !== false || usedIds.has(s.id) || usedMapel.has(s.namaArab));
+  const result = subs.filter(s => s.active !== false || usedIds.has(s.id) || usedMapel.has(s.namaArab));
+  _effSubjectsCache.set(cacheKey, result);
+  return result;
 }
 
 function updateFooterPesantren() {
@@ -260,6 +388,9 @@ function clearClientSessionData(clearDrafts = false) {
   state.activities = [];
   state.activeTeacherId = '';
   state._mediaStamp = null;
+  state._lastStateSyncAt = 0;
+  _cleanSettingsSnapshot = null;
+  invalidateScoreCalcCache();
   state.dirtyForms = {};
   state.openGroups = { lembaga: false, guru: false, siswa: false, rapor: false, kelas_menu: false, walikelas: false, admin_menu: false };
   resetPeriodCachedSelections();
@@ -275,6 +406,7 @@ function clearClientSessionData(clearDrafts = false) {
   if (badge) badge.innerHTML = '';
   const viewerBanner = document.getElementById('viewer-readonly-banner');
   if (viewerBanner) viewerBanner.classList.add('hidden');
+  document.body.classList.remove('rdp-viewer-mode');
   if (clearDrafts) {
     try {
       const toRemove = [];
@@ -341,6 +473,9 @@ async function apiCall(method, url, body, opts = {}) {
       console.warn('API error:', method, url, res.status, msg);
       return null;
     }
+    if (upperMethod !== 'GET') {
+      state._lastStateSyncAt = 0;
+    }
     return data;
   } catch (err) {
     console.warn('API sync failed:', url, err);
@@ -356,8 +491,9 @@ function savePesantrenPartial(fields = {}) {
 }
 
 function savePesantrenToDb(extra = {}) {
+  const { logoDataUrl, watermarkDataUrl, mediaStamp, mediaOmitted, ...safePesantren } = (state.pesantren || {});
   return apiCall('PUT', '/api/pesantren', {
-    ...state.pesantren,
+    ...safePesantren,
     kkmDefault: state.bobot.kkm,
     ...extra
   });
@@ -373,24 +509,68 @@ function getMissingScoresForStudent(student) {
 }
 
 // ===================== HELPERS =====================
-const RDP_ASSET_VERSION = '4.0.12';
+const RDP_ASSET_VERSION = '4.0.15';
 
 function formatStudentNameUpper(name) {
   return String(name ?? '').trim().toUpperCase();
 }
 
 function buildPrintHeadHtml(titleText) {
-  const baseOrigin = location.origin || '';
+  const baseOrigin = (location.origin && location.origin !== 'null') ? location.origin : '';
   const twTag = baseOrigin
     ? `<link rel="stylesheet" href="${baseOrigin}/assets/tailwind.min.css?v=${RDP_ASSET_VERSION}" onerror="var s=document.createElement('script');s.src='${baseOrigin}/vendor/tailwindcss.min.js';document.head.appendChild(s);" />`
     : `<script src="https://cdn.tailwindcss.com"><\/script>`;
+  const demoGuardHtml = (typeof isViewerRole === 'function' && isViewerRole())
+    ? `\n  <style>
+    @media screen {
+      body::after {
+        content: "CONTOH • MODE DEMO PUBLIK";
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%) rotate(-28deg);
+        font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+        font-size: 38px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        white-space: nowrap;
+        color: rgba(185, 28, 28, 0.15);
+        border: 3px solid rgba(185, 28, 28, 0.18);
+        border-radius: 12px;
+        padding: 10px 26px;
+        pointer-events: none;
+        user-select: none;
+        z-index: 9999;
+      }
+    }
+    @media print {
+      body > * { display: none !important; }
+      body::after { display: none !important; }
+      body::before {
+        content: "MODE DEMO PUBLIK — Cetak & Unduh PDF Dinonaktifkan demi Privasi Data";
+        display: block !important;
+        padding: 48px 24px !important;
+        text-align: center !important;
+        font-family: system-ui, sans-serif !important;
+        font-size: 16pt !important;
+        font-weight: 800 !important;
+        color: #0f4c3a !important;
+      }
+    }
+  </style>
+  <script>
+    window.print = function() {
+      alert('Mode Demo Publik: Cetak dan unduh PDF dinonaktifkan demi privasi data.');
+    };
+  <\/script>`
+    : '';
   return `<meta charset="UTF-8" />
   ${baseOrigin ? `<base href="${baseOrigin}/" />` : ''}
   <title>${escapeHtml(titleText)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Noto+Naskh+Arabic:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  ${twTag}`;
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  ${twTag}${demoGuardHtml}`;
 }
 
 function escapeHtml(val) {
@@ -424,12 +604,14 @@ function togglePasswordVisibility(inputId, btn) {
   const inp = document.getElementById(inputId);
   if (!inp) return;
   const showing = inp.type === 'text';
-  inp.type = showing ? 'password' : 'text';
+  const nextShowing = !showing;
+  inp.type = nextShowing ? 'text' : 'password';
   if (btn) {
+    btn.setAttribute('aria-pressed', nextShowing ? 'true' : 'false');
     const openIcon = btn.querySelector('.eye-open');
     const closedIcon = btn.querySelector('.eye-closed');
-    if (openIcon) openIcon.classList.toggle('hidden', !showing);
-    if (closedIcon) closedIcon.classList.toggle('hidden', showing);
+    if (openIcon) openIcon.classList.toggle('hidden', nextShowing);
+    if (closedIcon) closedIcon.classList.toggle('hidden', !nextShowing);
   }
 }
 
@@ -766,17 +948,20 @@ function syncSidebarView() {
   if (!wrapper) return;
   const isMobile = window.innerWidth < 768;
 
+  const toggleBtn = document.getElementById('header-sidebar-toggle');
   if (isMobile) {
     wrapper.classList.remove('desktop-sidebar-collapsed');
     wrapper.classList.toggle('mobile-sidebar-open', !!state.sidebarOpenMobile);
     if (backdrop) backdrop.classList.toggle('hidden', !state.sidebarOpenMobile);
     document.body.classList.toggle('mobile-drawer-lock', !!state.sidebarOpenMobile);
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', state.sidebarOpenMobile ? 'true' : 'false');
   } else {
     state.sidebarOpenMobile = false;
     wrapper.classList.remove('mobile-sidebar-open');
     if (backdrop) backdrop.classList.add('hidden');
     document.body.classList.remove('mobile-drawer-lock');
     wrapper.classList.toggle('desktop-sidebar-collapsed', !!state.sidebarCollapsedDesktop);
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', state.sidebarCollapsedDesktop ? 'false' : 'true');
   }
   if (typeof renderMobileBottomNav === 'function') {
     renderMobileBottomNav();
@@ -845,6 +1030,8 @@ function resetLoginPasswordField() {
   }
   const loginScreen = document.getElementById('login-screen');
   if (loginScreen) {
+    const toggleBtn = loginScreen.querySelector('.rdp-password-toggle');
+    if (toggleBtn) toggleBtn.setAttribute('aria-pressed', 'false');
     const openIc = loginScreen.querySelector('.eye-open');
     const closedIc = loginScreen.querySelector('.eye-closed');
     if (openIc) openIc.classList.remove('hidden');
@@ -853,6 +1040,7 @@ function resetLoginPasswordField() {
 }
 
 function showLogin() {
+  document.body.classList.remove('rdp-booting');
   resetLoginPasswordField();
   state.sidebarOpenMobile = false;
   syncSidebarView();
@@ -867,8 +1055,11 @@ function showLogin() {
     app.inert = true;
     app.setAttribute('aria-hidden', 'true');
   }
-  const skip = document.querySelector('.rdp-skip-link');
-  if (skip) skip.setAttribute('tabindex', '-1');
+  const skip = document.getElementById('app-skip-link');
+  if (skip) {
+    skip.setAttribute('tabindex', '-1');
+    skip.setAttribute('aria-hidden', 'true');
+  }
   const loginEl = document.getElementById('login-screen');
   if (loginEl) {
     loginEl.classList.remove('hidden');
@@ -880,6 +1071,7 @@ function showLogin() {
   });
 }
 function closeLogin() {
+  document.body.classList.remove('rdp-booting');
   resetLoginPasswordField();
   const loginEl = document.getElementById('login-screen');
   if (loginEl) loginEl.classList.add('hidden');
@@ -888,8 +1080,11 @@ function closeLogin() {
     app.inert = false;
     app.removeAttribute('aria-hidden');
   }
-  const skip = document.querySelector('.rdp-skip-link');
-  if (skip) skip.removeAttribute('tabindex');
+  const skip = document.getElementById('app-skip-link');
+  if (skip) {
+    skip.removeAttribute('tabindex');
+    skip.removeAttribute('aria-hidden');
+  }
 }
 
 async function submitLogin(e) {
@@ -953,13 +1148,15 @@ function hasAdminView() {
   return Boolean(state.authUser && (state.authUser.role === 'admin' || state.authUser.role === 'viewer'));
 }
 
-function canWriteAdmin() {
-  return Boolean(state.authUser && state.authUser.role === 'admin');
-}
-
 function guardViewerWrite() {
   if (!isViewerRole()) return false;
-  showToast('Mode Viewer (Hanya Lihat): perubahan tidak disimpan ke database.', 'warning');
+  showToast('Mode Demo Publik (Hanya Lihat): perubahan tidak disimpan ke database.', 'warning');
+  return true;
+}
+
+function guardViewerDownload(label = 'Unduh dokumen') {
+  if (!isViewerRole()) return false;
+  showToast(`Mode Demo Publik: ${label} dinonaktifkan demi privasi data.`, 'warning');
   return true;
 }
 
@@ -980,6 +1177,7 @@ function applyAuthRole(user) {
   if (viewerBanner) {
     viewerBanner.classList.toggle('hidden', user.role !== 'viewer');
   }
+  document.body.classList.toggle('rdp-viewer-mode', user.role === 'viewer');
   if (user.role === 'admin' || user.role === 'viewer') {
     state.mode = 'proktor';
     state.page = 'dashboard';
@@ -1148,6 +1346,9 @@ function getPredikatArab(nilai, customKkm = null) {
 
 function getClassScoredContext(kelasKode) {
   if (!kelasKode) return null;
+  ensureScoreCacheFresh();
+  const key = String(kelasKode);
+  if (_classScoredCtxCache.has(key)) return _classScoredCtxCache.get(key);
   const effSubjects = getEffectiveSubjects(kelasKode);
   const classStudents = (state.students || []).filter(s => s.kelas === kelasKode);
   const scoredSubIds = new Set();
@@ -1184,7 +1385,7 @@ function getClassScoredContext(kelasKode) {
       classUmumScoredJam += jam;
     }
   }
-  return {
+  const ctxResult = {
     classScoredSubjectIds,
     classScoredSubjects,
     classScoredCount: classScoredSubjectIds.length,
@@ -1194,6 +1395,8 @@ function getClassScoredContext(kelasKode) {
     classSyariScoredCount,
     classSyariScoredJam
   };
+  _classScoredCtxCache.set(key, ctxResult);
+  return ctxResult;
 }
 
 function computeStudentTotals(student, classCtxOverride = null) {
@@ -1294,6 +1497,9 @@ function computeStudentTotals(student, classCtxOverride = null) {
 }
 
 function getClassRankMap(kelasKode) {
+  ensureScoreCacheFresh();
+  const key = kelasKode ? String(kelasKode) : '__ALL__';
+  if (_classRankMapCache.has(key)) return _classRankMapCache.get(key);
   const pool = kelasKode ? (state.students || []).filter(s => s.kelas === kelasKode) : (state.students || []);
   const classCtx = kelasKode ? getClassScoredContext(kelasKode) : null;
   const list = pool.map(s => {
@@ -1315,7 +1521,9 @@ function getClassRankMap(kelasKode) {
     }
     byId.set(list[i].id, { totals: list[i].totals, rank: curRank, totalStudents: list.length });
   }
-  return { classCtx, totalStudents: list.length, byId };
+  const rankResult = { classCtx, totalStudents: list.length, byId };
+  _classRankMapCache.set(key, rankResult);
+  return rankResult;
 }
 
 function getStudentRank(studentId) {
@@ -1407,6 +1615,13 @@ function renderModeButtons() {
     modeWrap.classList.toggle('flex', isAdmin);
   }
 
+  const actionsWrap = document.getElementById('header-actions-wrap');
+  if (actionsWrap) {
+    actionsWrap.className = isAdmin
+      ? 'flex items-center gap-2 flex-wrap justify-end w-full sm:w-auto pt-1 sm:pt-0 border-t border-[#e7dcc3]/60 sm:border-t-0'
+      : 'flex items-center gap-2 flex-wrap justify-end w-auto pt-0 border-t-0';
+  }
+
   if (state.mode === 'siswa') {
     guruTabs.classList.add('hidden');
     bc.classList.remove('hidden');
@@ -1418,14 +1633,18 @@ function renderModeButtons() {
   if (bcPrefix) bcPrefix.textContent = 'Proktor / ';
 
   if (state.mode === 'proktor') {
-    pBtn.className = 'px-2 sm:px-2.5 py-1 rounded font-semibold transition bg-[#136048] text-white shadow-sm';
-    gBtn.className = 'px-2 sm:px-2.5 py-1 rounded font-semibold transition text-slate-600 hover:text-slate-900';
+    pBtn.className = 'min-h-[32px] px-2 sm:px-2.5 py-1 rounded font-semibold transition bg-[#136048] text-white shadow-sm';
+    gBtn.className = 'min-h-[32px] px-2 sm:px-2.5 py-1 rounded font-semibold transition text-slate-600 hover:text-slate-900';
+    pBtn.setAttribute('aria-pressed', 'true');
+    gBtn.setAttribute('aria-pressed', 'false');
     guruTabs.classList.add('hidden');
     bc.classList.remove('hidden');
     tWrap.classList.add('hidden'); tWrap.classList.remove('flex');
   } else {
-    gBtn.className = 'px-2 sm:px-2.5 py-1 rounded font-semibold transition bg-[#84670f] text-white shadow-sm';
-    pBtn.className = 'px-2 sm:px-2.5 py-1 rounded font-semibold transition text-slate-600 hover:text-slate-900';
+    gBtn.className = 'min-h-[32px] px-2 sm:px-2.5 py-1 rounded font-semibold transition bg-[#84670f] text-white shadow-sm';
+    pBtn.className = 'min-h-[32px] px-2 sm:px-2.5 py-1 rounded font-semibold transition text-slate-600 hover:text-slate-900';
+    gBtn.setAttribute('aria-pressed', 'true');
+    pBtn.setAttribute('aria-pressed', 'false');
     guruTabs.classList.remove('hidden');
     bc.classList.add('hidden');
     if (isAdmin) {
@@ -1448,16 +1667,23 @@ function getAllowedPagesForCurrentMode() {
 }
 
 function navigate(page, extra = {}) {
+  if (typeof flushPendingLocalScoreDraft === 'function') flushPendingLocalScoreDraft();
   const allowed = getAllowedPagesForCurrentMode();
   if (allowed && !allowed.includes(page)) {
     page = state.mode === 'siswa' ? 'siswa-rapor' : 'dashboard';
   }
-  if (state.page !== page) state.dirtyForms = {};
+  if (state.page !== page) {
+    if (state.dirtyForms && (state.dirtyForms.profil || state.dirtyForms.pengaturan)) {
+      restoreCleanSettingsSnapshot();
+    }
+    state.dirtyForms = {};
+  }
   state.page = page;
   if (extra.kelas) state.selectedKelasMengajar = extra.kelas;
   if (extra.mapel) state.selectedMapelMengajar = extra.mapel;
   if (page === 'users') loadUsersList();
-  if (['rapor-siswa', 'cetak-ranking', 'legger', 'kejuaraan', 'laporan-pencapaian', 'pengambilan-rapor', 'status-nilai', 'status-nilai-kelas', 'pengampu-kelas', 'siswa-rapor', 'rilis-rapor', 'penilaian'].includes(page)) {
+  const syncAge = state._lastStateSyncAt ? (Date.now() - state._lastStateSyncAt) : Infinity;
+  if (syncAge > 8000 && ['rapor-siswa', 'cetak-ranking', 'legger', 'kejuaraan', 'laporan-pencapaian', 'pengambilan-rapor', 'status-nilai', 'status-nilai-kelas', 'pengampu-kelas', 'siswa-rapor', 'rilis-rapor', 'penilaian'].includes(page)) {
     refreshStateFromServer(true, page === 'penilaian');
   }
   if (window.innerWidth < 768) {
